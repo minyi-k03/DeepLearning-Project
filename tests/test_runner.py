@@ -195,6 +195,44 @@ def test_early_stopping_counts_equal_error_with_lower_loss_as_improvement(
     assert outcome.best_epoch == 4 and outcome.best_tuning_loss == pytest.approx(0.7)
 
 
+def test_train_head_prints_one_progress_line_per_epoch(noisy_provider, monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
+    """Live progress on stderr (T-08f: a finetune run takes hours before its record is saved)."""
+    from layer_fusion import training
+    from layer_fusion.fusion import build_fusion_head
+
+    train = noisy_provider().get_split("train")
+    rows = np.arange(len(train.doc_ids))
+    # Tuning error 0.5 -> 0.25 -> 0.75: epoch 2 is the best, patience 1 stops after epoch 3.
+    scores = iter([(1.0, 0.5), (0.8, 0.25), (0.9, 0.75)])
+
+    def fake_evaluate(*args, **kwargs):  # type: ignore[no-untyped-def]
+        loss, error = next(scores)
+        return loss, error, np.zeros(0, dtype=np.int64)
+
+    monkeypatch.setattr(training, "evaluate", fake_evaluate)
+    training.train_head(
+        lambda: build_fusion_head(FusionMethod.B0, 3),
+        training.RowView(train.vectors, train.labels, rows[:240]),
+        training.RowView(train.vectors, train.labels, rows[240:]),
+        lr=5e-5,
+        epochs=40,
+        patience=1,
+        batch_size=64,
+        seed=0,
+        device=torch.device("cpu"),
+    )
+    captured = capsys.readouterr()
+    assert captured.out == ""  # stdout stays for the queue's own summary lines
+    lines = captured.err.strip().splitlines()
+    assert len(lines) == 3
+    assert "lr=5e-05" in lines[0] and "epoch 1/40" in lines[0]
+    assert "tuning_error=0.5000" in lines[0] and "best_epoch=1" in lines[0]
+    assert "epoch 2/40" in lines[1] and "tuning_error=0.2500" in lines[1]
+    assert "best_epoch=2" in lines[1]
+    assert "epoch 3/40" in lines[2] and "tuning_error=0.7500" in lines[2]
+    assert "best_epoch=2" in lines[2]
+
+
 def test_train_head_rejects_empty_budget(noisy_provider) -> None:  # type: ignore[no-untyped-def]
     from layer_fusion.fusion import build_fusion_head
     from layer_fusion.training import RowView, train_head
