@@ -106,6 +106,14 @@ def mean_std(values: list[float]) -> tuple[float, float]:
     return statistics.fmean(values), (statistics.stdev(values) if len(values) > 1 else 0.0)
 
 
+def seed_label(*cells: dict[int, ResultRecord]) -> str:
+    """'5 seeds' when every cell has the same seed count, else the range, e.g. '3-5 seeds'."""
+    counts = sorted({len(c) for c in cells})
+    if len(counts) == 1:
+        return f"{counts[0]} seeds"
+    return f"{counts[0]}-{counts[-1]} seeds"
+
+
 def fig_mnli_methods(records: list[ResultRecord], path: Path) -> None:
     """MNLI frozen/full: error rate of every method with per-seed dots (H1)."""
     methods = [
@@ -116,9 +124,10 @@ def fig_mnli_methods(records: list[ResultRecord], path: Path) -> None:
         FusionMethod.F4,
         FusionMethod.B0_PLUS,
     ]
+    cells = {m: cell(records, DatasetName.MNLI, m) for m in methods}
     fig, ax = plt.subplots(figsize=(5.2, 2.6))
     for x, m in enumerate(methods):
-        per_seed = list(errors(cell(records, DatasetName.MNLI, m)).values())
+        per_seed = list(errors(cells[m]).values())
         mean, std = mean_std(per_seed)
         ax.bar(x, mean, 0.62, color=METHOD_COLOR[m], alpha=0.85, zorder=2)
         ax.errorbar(x, mean, std, color="black", capsize=3, lw=1, zorder=3)
@@ -127,7 +136,10 @@ def fig_mnli_methods(records: list[ResultRecord], path: Path) -> None:
     ax.set_xticks(range(len(methods)), [m.value for m in methods])
     ax.set_ylim(36, 48)
     ax.set_ylabel("Evaluation error rate (%)")
-    ax.set_title("MNLI, frozen backbone, full data (5 seeds; bar = mean, whisker = SD)")
+    ax.set_title(
+        f"MNLI, frozen backbone, full data ({seed_label(*cells.values())}; "
+        "bar = mean, whisker = SD)"
+    )
     fig.tight_layout()
     fig.savefig(path)
     plt.close(fig)
@@ -209,6 +221,20 @@ def bucket_errors(c: dict[int, ResultRecord]) -> dict[str, float]:
     return {b: statistics.fmean(v) for b, v in per_bucket.items()}
 
 
+def bucket_doc_counts(c: dict[int, ResultRecord]) -> dict[str, int]:
+    """Documents per length bucket; every seed must see the same evaluation set."""
+    counts_per_seed = []
+    for rec in c.values():
+        counts: dict[str, int] = defaultdict(int)
+        for p in rec.predictions:
+            if p.length_bucket is not None:
+                counts[p.length_bucket.value] += 1
+        counts_per_seed.append(dict(counts))
+    if any(cs != counts_per_seed[0] for cs in counts_per_seed):
+        raise SystemExit("length-bucket document counts differ between seeds")
+    return counts_per_seed[0]
+
+
 def fig_imdb_length(records: list[ResultRecord], path: Path) -> None:
     """IMDB: error by input setting (H5a/H5b) and the L512 -> Lfull gain per length bucket."""
     imdb = DatasetName.IMDB
@@ -221,22 +247,22 @@ def fig_imdb_length(records: list[ResultRecord], path: Path) -> None:
         FusionMethod.F1: ("s", ":"),
         FusionMethod.F2: ("^", "-"),
     }
+    setting_cells = {(m, s): cell(records, imdb, m, setting=s) for m in styles for s in settings}
     for m, (marker, ls) in styles.items():
-        stats = [
-            mean_std(list(errors(cell(records, imdb, m, setting=s)).values())) for s in settings
-        ]
+        stats = [mean_std(list(errors(setting_cells[m, s]).values())) for s in settings]
         xs = range(len(settings))
         ax1.errorbar(xs, [s[0] for s in stats], [s[1] for s in stats], color=METHOD_COLOR[m],
                      marker=marker, ls=ls, lw=1.3, ms=4, capsize=2.5, label=m.value)
     ax1.set_xticks(range(len(settings)), [s.value for s in settings])
     ax1.set_ylabel("Evaluation error rate (%)")
-    ax1.set_title("(a) By input setting (5 seeds)")
+    ax1.set_title(f"(a) By input setting ({seed_label(*setting_cells.values())})")
     ax1.legend(frameon=False, fontsize=7)
 
     width = 0.36
+    doc_counts = bucket_doc_counts(setting_cells[FusionMethod.B0, InputSetting.LFULL])
     for k, m in enumerate((FusionMethod.B0, FusionMethod.F2)):
-        l512 = bucket_errors(cell(records, imdb, m, setting=InputSetting.L512))
-        lfull = bucket_errors(cell(records, imdb, m, setting=InputSetting.LFULL))
+        l512 = bucket_errors(setting_cells[m, InputSetting.L512])
+        lfull = bucket_errors(setting_cells[m, InputSetting.LFULL])
         gains = [l512[b] - lfull[b] for b in BUCKETS]
         xs = [i + (k - 0.5) * width for i in range(len(BUCKETS))]
         ax2.bar(xs, gains, width, color=METHOD_COLOR[m], alpha=0.85, label=m.value, zorder=2)
@@ -245,9 +271,7 @@ def fig_imdb_length(records: list[ResultRecord], path: Path) -> None:
                      va="bottom" if g >= 0 else "top", fontsize=6.5)
     ax2.axhline(0, color="black", lw=0.8)
     ax2.set_ylim(-0.55, 2.5)
-    ax2.set_xticks(
-        range(len(BUCKETS)), ["<=512\n(n=21,722)", "512-1024\n(n=2,811)", ">1024\n(n=467)"]
-    )
+    ax2.set_xticks(range(len(BUCKETS)), [f"{b}\n(n={doc_counts[b]:,})" for b in BUCKETS])
     ax2.set_ylabel("Error reduction, L512 -> Lfull (pp)")
     ax2.set_title("(b) Gain by document length")
     ax2.legend(frameon=False, fontsize=7)
@@ -259,22 +283,22 @@ def fig_imdb_length(records: list[ResultRecord], path: Path) -> None:
 def fig_layer_weights(records: list[ResultRecord], path: Path) -> None:
     """F2 layer weights (mean over seeds, whisker = SD): MNLI vs SST-2 vs IMDB Lfull (H4, H5c)."""
     panels = [
-        ("MNLI (5 seeds)", cell(records, DatasetName.MNLI, FusionMethod.F2), BLUE),
-        ("SST-2 (3 seeds)", cell(records, DatasetName.SST2, FusionMethod.F2), GREEN),
+        ("MNLI", cell(records, DatasetName.MNLI, FusionMethod.F2), BLUE),
+        ("SST-2", cell(records, DatasetName.SST2, FusionMethod.F2), GREEN),
         (
-            "IMDB Lfull (5 seeds)",
+            "IMDB Lfull",
             cell(records, DatasetName.IMDB, FusionMethod.F2, setting=InputSetting.LFULL),
             VERMILION,
         ),
     ]
     labels = ["emb"] + [str(i) for i in range(1, 23)]
     fig, axes = plt.subplots(3, 1, figsize=(5.4, 4.6), sharex=True)
-    for ax, (title, c, color) in zip(axes, panels, strict=True):
+    for ax, (name, c, color) in zip(axes, panels, strict=True):
+        title = f"{name} ({seed_label(c)})"
         weights = [r.layer_weights for r in c.values()]
         if any(w is None or len(w) != 23 for w in weights):
             raise SystemExit(f"{title}: expected 23 layer weights per record")
-        means = [statistics.fmean(w[i] for w in weights) for i in range(23)]
-        stds = [statistics.stdev([w[i] for w in weights]) for i in range(23)]
+        means, stds = zip(*(mean_std([w[i] for w in weights]) for i in range(23)), strict=True)
         ax.bar(range(23), means, 0.7, color=color, alpha=0.85, yerr=stds, capsize=1.5,
                error_kw={"lw": 0.7}, zorder=2)
         ax.set_ylabel("weight")

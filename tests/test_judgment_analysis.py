@@ -377,14 +377,19 @@ def test_h5a_refuses_a_record_whose_cache_differs_from_its_input_setting_peers(
 
 
 def test_h5a_refuses_a_record_whose_cache_names_another_input_setting() -> None:
+    """Every L512 run carries the same Lfull cache, so the peer comparison cannot catch it."""
     records = with_input_cache_meta(h5a_records(lambda s: {1}, lambda s: {1}))
-    stray = next(r for r in records if r.config.input_setting is InputSetting.L512)
-    meta = _REAL_CACHE_META[InputSetting.LFULL]  # an Lfull cache behind an L512 run
-    records[records.index(stray)] = replace(
-        stray, config=replace(stray.config, expected_cache_meta=meta)
-    )
+    lfull_meta = _REAL_CACHE_META[InputSetting.LFULL]  # an Lfull cache behind L512 runs
+    records = [
+        replace(r, config=replace(r.config, expected_cache_meta=lfull_meta))
+        if r.config.input_setting is InputSetting.L512
+        else r
+        for r in records
+    ]
 
-    with pytest.raises(ValueError, match="one experiment cell.*expected_cache_meta"):
+    with pytest.raises(
+        ValueError, match="one experiment cell.*has expected_cache_meta for input setting"
+    ):
         judge_hypotheses(records, make_rules())
 
 
