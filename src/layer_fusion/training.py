@@ -21,6 +21,7 @@ indices (disk locality) and upcast to float32 (T-04b agreement), never the whole
 from __future__ import annotations
 
 import math
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -181,6 +182,26 @@ def _evaluate(
     return float(total_loss.item()) / len(view), error, predictions, weights
 
 
+def _print_progress(
+    lr: float,
+    epoch: int,
+    epochs: int,
+    row: dict[str, float],
+    best_epoch: int,
+    epoch_seconds: float,
+) -> None:
+    """One stderr line per epoch so a long (finetune) run can be watched before its record is
+    saved (T-08f). stderr keeps stdout for the queue's summary; flush for redirected logs.
+    ``epoch_seconds`` is this epoch's training time only (not cumulative)."""
+    print(
+        f"[train] lr={lr:g} epoch {epoch}/{epochs} train_loss={row['train_loss']:.4f} "
+        f"tuning_loss={row['tuning_loss']:.4f} tuning_error={row['tuning_error']:.4f} "
+        f"best_epoch={best_epoch} epoch_train_sec={epoch_seconds:.1f}",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
 def train_head(
     make_head: Callable[[], nn.Module],
     train_view: EvalView,
@@ -255,6 +276,7 @@ def train_head(
             )
             if not (math.isfinite(mean_train_loss) and math.isfinite(tuning_loss)):
                 diverged = True
+                _print_progress(lr, epoch, epochs, curve[-1], best_epoch, eval_start - start_time)
                 break
             if (tuning_error, tuning_loss) < (best_error, best_loss):
                 best_error, best_loss, best_epoch = tuning_error, tuning_loss, epoch
@@ -266,8 +288,9 @@ def train_head(
                 epochs_without_improvement = 0
             else:
                 epochs_without_improvement += 1
-                if epochs_without_improvement >= patience:
-                    break
+            _print_progress(lr, epoch, epochs, curve[-1], best_epoch, eval_start - start_time)
+            if epochs_without_improvement >= patience:
+                break
 
         if best_state is not None:
             head.load_state_dict(best_state)
