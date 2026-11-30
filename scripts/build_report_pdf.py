@@ -36,15 +36,26 @@ CSS = """
 html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 body {
   font-family: "Noto Sans KR", "Malgun Gothic", "NanumGothic", sans-serif;
-  font-size: 9.4pt; line-height: 1.48; color: #111; background: #fff; margin: 0;
+  font-size: 9.2pt; line-height: 1.45; color: #111; background: #fff; margin: 0;
   word-break: keep-all; overflow-wrap: break-word;
 }
-h1 { font-size: 14.5pt; margin: 0 0 3pt; line-height: 1.3; }
-h2 { font-size: 11.5pt; margin: 10pt 0 3pt; border-bottom: 0.6pt solid #999; padding-bottom: 2pt;
-     break-after: avoid; }
-h3 { font-size: 10.2pt; margin: 7pt 0 2pt; break-after: avoid; }
-p, li { margin: 2.5pt 0; text-align: justify; }
-ul, ol { margin: 2.5pt 0; padding-left: 15pt; }
+h1 { font-size: 15pt; margin: 0 0 3pt; line-height: 1.3; color: #12355b; }
+h2 { font-size: 12pt; margin: 10pt 0 4pt; color: #12355b; border-bottom: 1pt solid #12355b;
+     padding-bottom: 2pt; break-after: avoid; }
+h3 { font-size: 10.4pt; margin: 9pt 0 3pt; color: #1d4f86; break-after: avoid; }
+p, li { margin: 1.8pt 0; text-align: left; }
+ul, ol { margin: 2.5pt 0 4pt; padding-left: 15pt; }
+li > ul { margin: 1pt 0 2pt; }
+li::marker { color: #1d4f86; }
+strong { color: #0d2440; }
+/* "> **핵심.** ..." lines become a key-point box. */
+blockquote { margin: 3pt 0 5pt; padding: 3pt 8pt; background: #eef4fb;
+             border-left: 3pt solid #1d4f86; border-radius: 2pt; break-inside: avoid; }
+blockquote p { margin: 0; }
+.verdict { display: inline-block; padding: 0 5pt; border-radius: 6pt; font-weight: 700;
+           font-size: 7.8pt; line-height: 1.5; }
+.verdict.yes { background: #dcefe0; color: #1b5e20; }
+.verdict.no { background: #ececec; color: #3d3d3d; }
 hr { border: 0; border-top: 0.6pt solid #bbb; margin: 5pt 0; }
 code { font-family: Consolas, "D2Coding", monospace; font-size: 8.2pt; background: #f2f2f2;
        padding: 0 2pt; border-radius: 2pt; word-break: normal; overflow-wrap: anywhere; }
@@ -55,8 +66,8 @@ td:first-child { white-space: nowrap; }
 th { background: #eee; }
 /* Keep a table title ("표 1. ...") on the same page as its table. */
 p:has(+ table) { break-after: avoid; margin-bottom: 1pt; }
-img { display: block; margin: 3pt auto 1pt; max-width: 74%; break-inside: avoid; }
-img[src$="fig4_layer_weights.png"] { max-width: 60%; }
+img { display: block; margin: 3pt auto 1pt; max-width: 66%; break-inside: avoid; }
+img[src$="fig4_layer_weights.png"] { max-width: 52%; }
 p:has(> img) { text-align: center; margin: 1pt 0; break-inside: avoid; break-after: avoid; }
 .caption { text-align: center; font-size: 8.2pt; color: #333; margin: 0 0 4pt; }
 """
@@ -77,6 +88,12 @@ def markdown_to_html(text: str, base_dir: Path, title: str) -> str:
     body = MarkdownIt("commonmark", {"html": False}).enable("table").render(text)
     # Keep "mean ± SD" together so table cells wrap only between values.
     body = body.replace(" ± ", " ± ")
+    # A verdict alone in a table cell becomes a badge; the word itself stays, so colour is extra.
+    for word, kind in (("지지", "yes"), ("효과 없음", "no")):
+        body = body.replace(
+            f"<td><strong>{word}</strong></td>",
+            f'<td><span class="verdict {kind}">{word}</span></td>',
+        )
     # Show each figure's alt text as a caption under the image.
     body = re.sub(
         r'<p><img src="([^"]+)" alt="([^"]*)" ?/?></p>',
