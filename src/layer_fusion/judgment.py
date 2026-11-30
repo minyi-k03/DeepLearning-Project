@@ -819,6 +819,39 @@ def _require_one_cell(
                 f"{sorted(free_fields)} may vary); {reference.run_id!r} and "
                 f"{rec.run_id!r} differ in {differing}"
             )
+    _require_cache_meta_to_follow_input_setting(hypothesis_id, records, free_fields)
+
+
+def _require_cache_meta_to_follow_input_setting(
+    hypothesis_id: str, records: Sequence[ResultRecord], free_fields: frozenset[str]
+) -> None:
+    """When the input setting may vary, its derived cache fields must still be consistent.
+
+    ``_cell_value`` blanks ``input_setting`` / ``max_length_cap`` / ``truncation_rule`` so that
+    L512 and Lfull records can sit in one comparison. That must not hide a record whose cache
+    metadata names another input setting than its own, or two records of the same input setting
+    that were built with different caches.
+    """
+    if "input_setting" not in free_fields:
+        return
+    first_of_setting: dict[object, ResultRecord] = {}
+    for rec in records:
+        meta = rec.config.expected_cache_meta
+        if meta is None:
+            continue
+        if meta.input_setting != rec.config.input_setting:
+            raise ValueError(
+                f"{hypothesis_id}: records must come from one experiment cell; "
+                f"{rec.run_id!r} has expected_cache_meta for input setting "
+                f"{meta.input_setting!r} but runs {rec.config.input_setting!r}"
+            )
+        first = first_of_setting.setdefault(rec.config.input_setting, rec)
+        if first.config.expected_cache_meta != meta:
+            raise ValueError(
+                f"{hypothesis_id}: records must come from one experiment cell; "
+                f"{first.run_id!r} and {rec.run_id!r} share input setting "
+                f"{rec.config.input_setting!r} but differ in expected_cache_meta"
+            )
 
 
 def _records_by_seed(records: Sequence[ResultRecord], label: str) -> dict[int, ResultRecord]:

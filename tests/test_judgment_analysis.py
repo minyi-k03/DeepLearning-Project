@@ -360,6 +360,34 @@ def test_h5a_still_refuses_cache_metadata_that_differs_beyond_the_input_setting(
         judge_hypotheses(records, make_rules())
 
 
+@pytest.mark.parametrize("field, value", [("max_length_cap", 1024), ("truncation_rule", "none")])
+def test_h5a_refuses_a_record_whose_cache_differs_from_its_input_setting_peers(
+    field: str, value: object
+) -> None:
+    """The three input-derived fields are blanked across settings, not within one setting."""
+    records = with_input_cache_meta(h5a_records(lambda s: {1}, lambda s: {1}))
+    stray = next(r for r in records if r.config.input_setting is InputSetting.L512)
+    meta = replace(stray.config.expected_cache_meta, **{field: value})
+    records[records.index(stray)] = replace(
+        stray, config=replace(stray.config, expected_cache_meta=meta)
+    )
+
+    with pytest.raises(ValueError, match="one experiment cell.*expected_cache_meta"):
+        judge_hypotheses(records, make_rules())
+
+
+def test_h5a_refuses_a_record_whose_cache_names_another_input_setting() -> None:
+    records = with_input_cache_meta(h5a_records(lambda s: {1}, lambda s: {1}))
+    stray = next(r for r in records if r.config.input_setting is InputSetting.L512)
+    meta = _REAL_CACHE_META[InputSetting.LFULL]  # an Lfull cache behind an L512 run
+    records[records.index(stray)] = replace(
+        stray, config=replace(stray.config, expected_cache_meta=meta)
+    )
+
+    with pytest.raises(ValueError, match="one experiment cell.*expected_cache_meta"):
+        judge_hypotheses(records, make_rules())
+
+
 def test_cache_metadata_must_match_when_the_input_setting_is_not_free() -> None:
     """Outside H5a/H5b (a B0-vs-F1 comparison) the cache metadata stays part of the cell."""
     records = genre_records(lambda s: {1}, lambda s: {1})
