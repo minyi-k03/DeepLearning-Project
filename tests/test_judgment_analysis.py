@@ -14,6 +14,7 @@ import pytest
 
 from layer_fusion.contracts import (
     BackboneCondition,
+    CacheMetadata,
     DataAmount,
     DatasetName,
     DecisionRules,
@@ -271,6 +272,109 @@ def test_h5a_still_refuses_records_that_differ_beyond_the_input_setting() -> Non
     records[-1] = replace(records[-1], config=replace(records[-1].config, epochs=9))
 
     with pytest.raises(ValueError, match="one experiment cell.*epochs"):
+        judge_hypotheses(records, make_rules())
+
+
+# Real matrix records carry the cache metadata of their input setting (matrix.py), and three of
+# its fields are derived from that setting: input_setting, max_length_cap, truncation_rule.
+_REAL_CACHE_META = {
+    InputSetting.L512: CacheMetadata(
+        model_name="answerdotai/ModernBERT-base",
+        transformers_version="5.23.0",
+        attn_implementation="sdpa",
+        torch_compile=False,
+        input_setting=InputSetting.L512,
+        max_length_cap=512,
+        truncation_rule="head_128_tail_382",
+        include_special_tokens_in_pool=True,
+        dtype="float16",
+    ),
+    InputSetting.LFULL: CacheMetadata(
+        model_name="answerdotai/ModernBERT-base",
+        transformers_version="5.23.0",
+        attn_implementation="sdpa",
+        torch_compile=False,
+        input_setting=InputSetting.LFULL,
+        max_length_cap=4096,
+        truncation_rule="none",
+        include_special_tokens_in_pool=True,
+        dtype="float16",
+    ),
+}
+
+
+def with_input_cache_meta(
+    records: Sequence[ResultRecord], **overrides: object
+) -> list[ResultRecord]:
+    """Give every record the cache metadata of its own input setting (like matrix.py does)."""
+    out = []
+    for rec in records:
+        meta = replace(_REAL_CACHE_META[rec.config.input_setting], **overrides)
+        out.append(replace(rec, config=replace(rec.config, expected_cache_meta=meta)))
+    return out
+
+
+def test_h5a_accepts_the_cache_metadata_that_follows_the_input_setting() -> None:
+    records = with_input_cache_meta(
+        h5a_records(lambda s: set(range(100, 160 + s)), lambda s: set(range(100, 140 + s)))
+    )
+
+    h5a = judge_hypotheses(records, make_rules()).judgments["H5a"]
+
+    assert h5a.verdict == Verdict.SUPPORTED
+
+
+def test_h5b_accepts_the_cache_metadata_that_follows_the_input_setting() -> None:
+    records = with_input_cache_meta(
+        h5b_records(
+            {
+                B0: (lambda s: set(range(100, 180 + s)), lambda s: set(range(100, 170))),
+                FusionMethod.F1: (
+                    lambda s: set(range(100, 170 + s)),
+                    lambda s: set(range(100, 150)),
+                ),
+                FusionMethod.F2: (
+                    lambda s: set(range(100, 160 + s)),
+                    lambda s: set(range(100, 130)),
+                ),
+            }
+        )
+    )
+
+    h5b = judge_hypotheses(records, make_rules()).judgments["H5b"]
+
+    assert h5b.verdict == Verdict.SUPPORTED
+    assert h5b.details["decomposition"] is not None
+
+
+@pytest.mark.parametrize("field, value", [("dtype", "float32"), ("transformers_version", "4.0.0")])
+def test_h5a_still_refuses_cache_metadata_that_differs_beyond_the_input_setting(
+    field: str, value: str
+) -> None:
+    records = with_input_cache_meta(h5a_records(lambda s: {1}, lambda s: {1}))
+    stray = records[-1]
+    meta = replace(stray.config.expected_cache_meta, **{field: value})
+    records[-1] = replace(stray, config=replace(stray.config, expected_cache_meta=meta))
+
+    with pytest.raises(ValueError, match="one experiment cell.*expected_cache_meta"):
+        judge_hypotheses(records, make_rules())
+
+
+def test_cache_metadata_must_match_when_the_input_setting_is_not_free() -> None:
+    """Outside H5a/H5b (a B0-vs-F1 comparison) the cache metadata stays part of the cell."""
+    records = genre_records(lambda s: {1}, lambda s: {1})
+    stray = next(r for r in records if r.config.fusion_method is FusionMethod.F1)
+    meta = replace(_REAL_CACHE_META[InputSetting.L512], input_setting=None)
+    records = [
+        replace(r, config=replace(r.config, expected_cache_meta=meta))
+        if r is not stray
+        else replace(
+            r, config=replace(r.config, expected_cache_meta=replace(meta, max_length_cap=4096))
+        )
+        for r in records
+    ]
+
+    with pytest.raises(ValueError, match="one experiment cell.*expected_cache_meta"):
         judge_hypotheses(records, make_rules())
 
 

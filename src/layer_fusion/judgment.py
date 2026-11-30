@@ -779,6 +779,21 @@ _COMPARISON_FREE_FIELDS = frozenset({"seed", "fusion_method", "fixed_lr", "lr_se
 _LENGTH_COMPARISON_FREE_FIELDS = _COMPARISON_FREE_FIELDS | {"input_setting"}
 
 
+def _cell_value(config: RunConfig, name: str, free_fields: frozenset[str]) -> object:
+    """The value of one RunConfig field as it counts for the "one experiment cell" check.
+
+    ``expected_cache_meta`` records the input setting it was built for (matrix.py), so three of
+    its fields follow the input setting: ``input_setting``, ``max_length_cap`` and
+    ``truncation_rule``. When the comparison lets the input setting vary (H5a/H5b), those three
+    are blanked; every other cache field (model, transformers version, attention
+    implementation, dtype, ...) must still match.
+    """
+    value = getattr(config, name)
+    if name == "expected_cache_meta" and "input_setting" in free_fields and value is not None:
+        return replace(value, input_setting=None, max_length_cap=None, truncation_rule="")
+    return value
+
+
 def _require_one_cell(
     hypothesis_id: str,
     records: Sequence[ResultRecord],
@@ -795,7 +810,8 @@ def _require_one_cell(
             f.name
             for f in fields(RunConfig)
             if f.name not in free_fields
-            and getattr(rec.config, f.name) != getattr(reference.config, f.name)
+            and _cell_value(rec.config, f.name, free_fields)
+            != _cell_value(reference.config, f.name, free_fields)
         ]
         if differing:
             raise ValueError(
