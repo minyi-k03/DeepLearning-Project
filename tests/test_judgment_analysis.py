@@ -547,6 +547,59 @@ def test_l512_token_lengths_above_its_cap_are_not_refused() -> None:
     assert judge_hypotheses(records, make_rules()).judgments["H5a"].verdict == Verdict.SUPPORTED
 
 
+def without_long_document_lengths(records: Sequence[ResultRecord]) -> list[ResultRecord]:
+    """Lfull records whose documents over 512 tokens lost ``token_length`` (bucket kept)."""
+    return [
+        replace(
+            r,
+            predictions=[
+                replace(p, token_length=None)
+                if p.token_length is not None and p.token_length > 512
+                else p
+                for p in r.predictions
+            ],
+        )
+        if r.config.input_setting is InputSetting.LFULL
+        else r
+        for r in records
+    ]
+
+
+@pytest.mark.parametrize("hypothesis", ["H5a", "H5b"])
+def test_lfull_documents_without_a_token_length_cannot_skip_the_cap_check(
+    hypothesis: str,
+) -> None:
+    """Issue #40: cap 513 + 1,500-token documents with no token_length must still be refused.
+
+    The <=512 check needs lengths only for short documents, so without this the long ones
+    would pass the Lfull cap check unchecked even though their bucket says > 1024.
+    """
+    base = (
+        h5a_records(lambda s: set(range(100, 160 + s)), lambda s: set(range(100, 140 + s)))
+        if hypothesis == "H5a"
+        else supported_h5b_records()
+    )
+    capped = with_setting_cache_fields(
+        with_input_cache_meta(base), InputSetting.LFULL, max_length_cap=513
+    )
+    records = without_long_document_lengths(capped)
+
+    with pytest.raises(ValueError, match=_NOT_ITS_SETTING + ".*has no token_length"):
+        judge_hypotheses(records, make_rules())
+
+
+def test_lfull_documents_without_a_token_length_are_refused_even_under_a_valid_cap() -> None:
+    """With the real 4,096 cap the length is still unknown, so the cap check cannot be done."""
+    records = without_long_document_lengths(
+        with_input_cache_meta(
+            h5a_records(lambda s: set(range(100, 160 + s)), lambda s: set(range(100, 140 + s)))
+        )
+    )
+
+    with pytest.raises(ValueError, match=_NOT_ITS_SETTING + ".*has no token_length"):
+        judge_hypotheses(records, make_rules())
+
+
 def test_lfull_cap_above_l512_is_accepted_as_configured() -> None:
     """The Lfull cap is configured (ADR 0006: 4,096), so any cap above the L512 length passes."""
     records = with_setting_cache_fields(

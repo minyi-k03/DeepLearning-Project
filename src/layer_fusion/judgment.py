@@ -874,11 +874,20 @@ def _lfull_document_over_cap(meta: CacheMetadata, rec: ResultRecord) -> str | No
     whose prediction has ``token_length`` above ``max_length_cap`` cannot have come from that
     cache. Only Lfull is checked: for L128 / L512 ``token_length`` is the length *before*
     truncation, so documents longer than the cap are expected there.
+
+    A document without ``token_length`` cannot be checked, and the <=512 check
+    (``_short_documents``) asks for lengths of short documents only, so a long document with
+    no length would pass unchecked (issue #40). Every Lfull document must carry its length.
     """
     if rec.config.input_setting is not InputSetting.LFULL or meta.max_length_cap is None:
         return None
     for pred in rec.predictions:
-        if pred.token_length is not None and pred.token_length > meta.max_length_cap:
+        if pred.token_length is None:
+            return (
+                f"document {pred.doc_id!r} has no token_length, so it cannot be checked "
+                f"against Lfull max_length_cap {meta.max_length_cap}"
+            )
+        if pred.token_length > meta.max_length_cap:
             return (
                 f"document {pred.doc_id!r} has {pred.token_length} tokens > Lfull "
                 f"max_length_cap {meta.max_length_cap}, but Lfull is never truncated"
