@@ -17,6 +17,7 @@ from scipy.stats import binomtest, spearmanr
 
 from layer_fusion.contracts import (
     BackboneCondition,
+    CacheMetadata,
     DataAmount,
     DatasetName,
     DecisionRules,
@@ -33,6 +34,7 @@ from layer_fusion.contracts import (
     TrackKind,
     Verdict,
 )
+from layer_fusion.inputs import TRUNCATION_BUDGETS, truncation_rule_name
 from layer_fusion.layers import EMBEDDING_SLOT, GLOBAL_LAYERS, slots_for_subset
 
 _CRITERIA_FIELDS = (
@@ -779,6 +781,21 @@ _COMPARISON_FREE_FIELDS = frozenset({"seed", "fusion_method", "fixed_lr", "lr_se
 _LENGTH_COMPARISON_FREE_FIELDS = _COMPARISON_FREE_FIELDS | {"input_setting"}
 
 
+def _cell_value(config: RunConfig, name: str, free_fields: frozenset[str]) -> object:
+    """The value of one RunConfig field as it counts for the "one experiment cell" check.
+
+    ``expected_cache_meta`` records the input setting it was built for (matrix.py), so three of
+    its fields follow the input setting: ``input_setting``, ``max_length_cap`` and
+    ``truncation_rule``. When the comparison lets the input setting vary (H5a/H5b), those three
+    are blanked; every other cache field (model, transformers version, attention
+    implementation, dtype, ...) must still match.
+    """
+    value = getattr(config, name)
+    if name == "expected_cache_meta" and "input_setting" in free_fields and value is not None:
+        return replace(value, input_setting=None, max_length_cap=None, truncation_rule="")
+    return value
+
+
 def _require_one_cell(
     hypothesis_id: str,
     records: Sequence[ResultRecord],
@@ -795,7 +812,8 @@ def _require_one_cell(
             f.name
             for f in fields(RunConfig)
             if f.name not in free_fields
-            and getattr(rec.config, f.name) != getattr(reference.config, f.name)
+            and _cell_value(rec.config, f.name, free_fields)
+            != _cell_value(reference.config, f.name, free_fields)
         ]
         if differing:
             raise ValueError(
@@ -803,6 +821,99 @@ def _require_one_cell(
                 f"{sorted(free_fields)} may vary); {reference.run_id!r} and "
                 f"{rec.run_id!r} differ in {differing}"
             )
+    _require_cache_meta_to_follow_input_setting(hypothesis_id, records, free_fields)
+
+
+def _require_cache_meta_to_follow_input_setting(
+    hypothesis_id: str, records: Sequence[ResultRecord], free_fields: frozenset[str]
+) -> None:
+    """When the input setting may vary, its derived cache fields must still be consistent.
+
+    ``_cell_value`` blanks ``input_setting`` / ``max_length_cap`` / ``truncation_rule`` so that
+    L512 and Lfull records can sit in one comparison. That must not hide a record whose cache
+    metadata names another input setting than its own, two records of the same input setting
+    that were built with different caches, or a cache whose cap and truncation rule contradict
+    the definition of its own input setting (``inputs.py``) even though every run of that setting
+    shares the mistake.
+    """
+    if "input_setting" not in free_fields:
+        return
+    first_of_setting: dict[object, ResultRecord] = {}
+    for rec in records:
+        meta = rec.config.expected_cache_meta
+        if meta is None:
+            continue
+        if meta.input_setting != rec.config.input_setting:
+            raise ValueError(
+                f"{hypothesis_id}: records must come from one experiment cell; "
+                f"{rec.run_id!r} has expected_cache_meta for input setting "
+                f"{meta.input_setting!r} but runs {rec.config.input_setting!r}"
+            )
+        first = first_of_setting.setdefault(rec.config.input_setting, rec)
+        if first.config.expected_cache_meta != meta:
+            raise ValueError(
+                f"{hypothesis_id}: records must come from one experiment cell; "
+                f"{first.run_id!r} and {rec.run_id!r} share input setting "
+                f"{rec.config.input_setting!r} but differ in expected_cache_meta"
+            )
+        mismatch = _input_setting_definition_mismatch(meta, rec.config.input_setting)
+        if mismatch is None:
+            mismatch = _lfull_document_over_cap(meta, rec)
+        if mismatch is not None:
+            raise ValueError(
+                f"{hypothesis_id}: records must come from one experiment cell; "
+                f"{rec.run_id!r} has expected_cache_meta that does not match its input setting "
+                f"{rec.config.input_setting!r}: {mismatch}"
+            )
+
+
+def _lfull_document_over_cap(meta: CacheMetadata, rec: ResultRecord) -> str | None:
+    """Why an Lfull record holds a document longer than its own cache cap, or None.
+
+    Lfull is never cut (``inputs.py`` raises on a document over the cap), so an Lfull record
+    whose prediction has ``token_length`` above ``max_length_cap`` cannot have come from that
+    cache. Only Lfull is checked: for L128 / L512 ``token_length`` is the length *before*
+    truncation, so documents longer than the cap are expected there.
+    """
+    if rec.config.input_setting is not InputSetting.LFULL or meta.max_length_cap is None:
+        return None
+    for pred in rec.predictions:
+        if pred.token_length is not None and pred.token_length > meta.max_length_cap:
+            return (
+                f"document {pred.doc_id!r} has {pred.token_length} tokens > Lfull "
+                f"max_length_cap {meta.max_length_cap}, but Lfull is never truncated"
+            )
+    return None
+
+
+def _input_setting_definition_mismatch(
+    meta: CacheMetadata, setting: InputSetting | None
+) -> str | None:
+    """Why ``meta`` contradicts the single definition of ``setting`` in ``inputs.py``.
+
+    L128 / L512 are capped and cut by ``TRUNCATION_BUDGETS`` (head + tail), so both the cap and
+    the rule name must equal the definition. Lfull is not cut; its cap is configured (ADR 0006:
+    4,096 or the longest document) and required (``inputs.py``), so a missing cap or a cap at or
+    below the longest capped setting (L512) is a mistake. Returns None when the metadata agrees.
+    """
+    expected_rule = truncation_rule_name(setting)
+    if meta.truncation_rule != expected_rule:
+        return f"truncation_rule {meta.truncation_rule!r}, expected {expected_rule!r}"
+    if setting in TRUNCATION_BUDGETS:
+        expected_cap = TRUNCATION_BUDGETS[setting][2]
+        if meta.max_length_cap != expected_cap:
+            return f"max_length_cap {meta.max_length_cap!r}, expected {expected_cap}"
+    elif setting is InputSetting.LFULL:
+        # inputs.py: "Lfull requires lfull_max_length_cap", so a cache without a cap is wrong.
+        if meta.max_length_cap is None:
+            return "max_length_cap None, but Lfull requires lfull_max_length_cap"
+        longest_capped = max(total for _, _, total in TRUNCATION_BUDGETS.values())
+        if meta.max_length_cap <= longest_capped:
+            return (
+                f"max_length_cap {meta.max_length_cap!r}, but Lfull is not capped at or below "
+                f"{longest_capped}"
+            )
+    return None
 
 
 def _records_by_seed(records: Sequence[ResultRecord], label: str) -> dict[int, ResultRecord]:

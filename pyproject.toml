@@ -20,6 +20,7 @@ ml = [
   "transformers==5.23.0",
   "datasets>=2.18",
   "matplotlib>=3.8",
+  "markdown-it-py>=3.0",
 ]
 dev = [
   "pytest>=8.0",

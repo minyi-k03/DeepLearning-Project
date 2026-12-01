@@ -14,6 +14,7 @@ import pytest
 
 from layer_fusion.contracts import (
     BackboneCondition,
+    CacheMetadata,
     DataAmount,
     DatasetName,
     DecisionRules,
@@ -271,6 +272,325 @@ def test_h5a_still_refuses_records_that_differ_beyond_the_input_setting() -> Non
     records[-1] = replace(records[-1], config=replace(records[-1].config, epochs=9))
 
     with pytest.raises(ValueError, match="one experiment cell.*epochs"):
+        judge_hypotheses(records, make_rules())
+
+
+# Real matrix records carry the cache metadata of their input setting (matrix.py), and three of
+# its fields are derived from that setting: input_setting, max_length_cap, truncation_rule.
+_REAL_CACHE_META = {
+    InputSetting.L128: CacheMetadata(
+        model_name="answerdotai/ModernBERT-base",
+        transformers_version="5.23.0",
+        attn_implementation="sdpa",
+        torch_compile=False,
+        input_setting=InputSetting.L128,
+        max_length_cap=128,
+        truncation_rule="head_32_tail_94",
+        include_special_tokens_in_pool=True,
+        dtype="float16",
+    ),
+    InputSetting.L512: CacheMetadata(
+        model_name="answerdotai/ModernBERT-base",
+        transformers_version="5.23.0",
+        attn_implementation="sdpa",
+        torch_compile=False,
+        input_setting=InputSetting.L512,
+        max_length_cap=512,
+        truncation_rule="head_128_tail_382",
+        include_special_tokens_in_pool=True,
+        dtype="float16",
+    ),
+    InputSetting.LFULL: CacheMetadata(
+        model_name="answerdotai/ModernBERT-base",
+        transformers_version="5.23.0",
+        attn_implementation="sdpa",
+        torch_compile=False,
+        input_setting=InputSetting.LFULL,
+        max_length_cap=4096,
+        truncation_rule="none",
+        include_special_tokens_in_pool=True,
+        dtype="float16",
+    ),
+}
+
+
+def with_input_cache_meta(
+    records: Sequence[ResultRecord], **overrides: object
+) -> list[ResultRecord]:
+    """Give every record the cache metadata of its own input setting (like matrix.py does)."""
+    out = []
+    for rec in records:
+        meta = replace(_REAL_CACHE_META[rec.config.input_setting], **overrides)
+        out.append(replace(rec, config=replace(rec.config, expected_cache_meta=meta)))
+    return out
+
+
+def test_h5a_accepts_the_cache_metadata_that_follows_the_input_setting() -> None:
+    records = with_input_cache_meta(
+        h5a_records(lambda s: set(range(100, 160 + s)), lambda s: set(range(100, 140 + s)))
+    )
+
+    h5a = judge_hypotheses(records, make_rules()).judgments["H5a"]
+
+    assert h5a.verdict == Verdict.SUPPORTED
+
+
+def test_h5b_accepts_the_cache_metadata_that_follows_the_input_setting() -> None:
+    records = with_input_cache_meta(
+        h5b_records(
+            {
+                B0: (lambda s: set(range(100, 180 + s)), lambda s: set(range(100, 170))),
+                FusionMethod.F1: (
+                    lambda s: set(range(100, 170 + s)),
+                    lambda s: set(range(100, 150)),
+                ),
+                FusionMethod.F2: (
+                    lambda s: set(range(100, 160 + s)),
+                    lambda s: set(range(100, 130)),
+                ),
+            }
+        )
+    )
+
+    h5b = judge_hypotheses(records, make_rules()).judgments["H5b"]
+
+    assert h5b.verdict == Verdict.SUPPORTED
+    assert h5b.details["decomposition"] is not None
+
+
+@pytest.mark.parametrize("field, value", [("dtype", "float32"), ("transformers_version", "4.0.0")])
+def test_h5a_still_refuses_cache_metadata_that_differs_beyond_the_input_setting(
+    field: str, value: str
+) -> None:
+    records = with_input_cache_meta(h5a_records(lambda s: {1}, lambda s: {1}))
+    stray = records[-1]
+    meta = replace(stray.config.expected_cache_meta, **{field: value})
+    records[-1] = replace(stray, config=replace(stray.config, expected_cache_meta=meta))
+
+    with pytest.raises(ValueError, match="one experiment cell.*expected_cache_meta"):
+        judge_hypotheses(records, make_rules())
+
+
+def test_h5a_refuses_lfull_runs_that_were_cached_with_different_caps() -> None:
+    """Two Lfull caches that are both valid (the cap is configured) must still agree.
+
+    L128/L512 are fixed by inputs.py, so the definition check covers them; the Lfull cap is the
+    one input-derived field left that only the same-setting comparison can protect.
+    """
+    records = with_input_cache_meta(h5a_records(lambda s: {1}, lambda s: {1}))
+    stray = next(r for r in records if r.config.input_setting is InputSetting.LFULL)
+    meta = replace(stray.config.expected_cache_meta, max_length_cap=8192)
+    records[records.index(stray)] = replace(
+        stray, config=replace(stray.config, expected_cache_meta=meta)
+    )
+
+    with pytest.raises(ValueError, match="share input setting.*differ in expected_cache_meta"):
+        judge_hypotheses(records, make_rules())
+
+
+def test_h5a_refuses_a_record_whose_cache_names_another_input_setting() -> None:
+    """Every L512 run carries the same Lfull cache, so the peer comparison cannot catch it."""
+    records = with_input_cache_meta(h5a_records(lambda s: {1}, lambda s: {1}))
+    lfull_meta = _REAL_CACHE_META[InputSetting.LFULL]  # an Lfull cache behind L512 runs
+    records = [
+        replace(r, config=replace(r.config, expected_cache_meta=lfull_meta))
+        if r.config.input_setting is InputSetting.L512
+        else r
+        for r in records
+    ]
+
+    with pytest.raises(
+        ValueError, match="one experiment cell.*has expected_cache_meta for input setting"
+    ):
+        judge_hypotheses(records, make_rules())
+
+
+def supported_h5b_records() -> list[ResultRecord]:
+    """H5b records (B0/F1/F2 x L512/Lfull) that the rules judge as supported."""
+    return h5b_records(
+        {
+            B0: (lambda s: set(range(100, 180 + s)), lambda s: set(range(100, 170))),
+            FusionMethod.F1: (lambda s: set(range(100, 170 + s)), lambda s: set(range(100, 150))),
+            FusionMethod.F2: (lambda s: set(range(100, 160 + s)), lambda s: set(range(100, 130))),
+        }
+    )
+
+
+def with_setting_cache_fields(
+    records: Sequence[ResultRecord], setting: InputSetting, **fields: object
+) -> list[ResultRecord]:
+    """Every run of ``setting`` keeps its label but shares one cache that differs in ``fields``.
+
+    The runs of that setting agree with each other, so a peer comparison cannot see the
+    mistake; only the setting's own definition (inputs.py) can.
+    """
+    meta = replace(_REAL_CACHE_META[setting], **fields)
+    return [
+        replace(r, config=replace(r.config, expected_cache_meta=meta))
+        if r.config.input_setting is setting
+        else r
+        for r in records
+    ]
+
+
+_NOT_ITS_SETTING = "one experiment cell.*does not match its input setting"
+
+
+@pytest.mark.parametrize("hypothesis", ["H5a", "H5b"])
+def test_l512_runs_that_all_carry_the_l128_cap_and_rule_are_refused(hypothesis: str) -> None:
+    """L512 label, but every run was cached with the L128 cap and head 32 + tail 94 rule."""
+    base = (
+        h5a_records(lambda s: set(range(100, 160 + s)), lambda s: set(range(100, 140 + s)))
+        if hypothesis == "H5a"
+        else supported_h5b_records()
+    )
+    records = with_setting_cache_fields(
+        with_input_cache_meta(base),
+        InputSetting.L512,
+        max_length_cap=128,
+        truncation_rule="head_32_tail_94",
+    )
+
+    with pytest.raises(ValueError, match=_NOT_ITS_SETTING):
+        judge_hypotheses(records, make_rules())
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"max_length_cap": 128},
+        {"truncation_rule": "head_32_tail_94"},
+    ],
+)
+def test_l512_runs_must_match_both_the_cap_and_the_rule_of_l512(fields: dict[str, object]) -> None:
+    records = with_setting_cache_fields(
+        with_input_cache_meta(
+            h5a_records(lambda s: set(range(100, 160 + s)), lambda s: set(range(100, 140 + s)))
+        ),
+        InputSetting.L512,
+        **fields,
+    )
+
+    with pytest.raises(ValueError, match=_NOT_ITS_SETTING):
+        judge_hypotheses(records, make_rules())
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"max_length_cap": 512},  # Lfull silently capped at the L512 length
+        {"max_length_cap": 128},
+        {"truncation_rule": "head_128_tail_382"},  # Lfull silently cut like L512
+    ],
+)
+@pytest.mark.parametrize("hypothesis", ["H5a", "H5b"])
+def test_lfull_runs_must_stay_uncut_and_uncapped_below_l512(
+    hypothesis: str, fields: dict[str, object]
+) -> None:
+    base = (
+        h5a_records(lambda s: set(range(100, 160 + s)), lambda s: set(range(100, 140 + s)))
+        if hypothesis == "H5a"
+        else supported_h5b_records()
+    )
+    records = with_setting_cache_fields(
+        with_input_cache_meta(base), InputSetting.LFULL, **fields
+    )
+
+    with pytest.raises(ValueError, match=_NOT_ITS_SETTING):
+        judge_hypotheses(records, make_rules())
+
+
+@pytest.mark.parametrize("hypothesis", ["H5a", "H5b"])
+def test_lfull_runs_without_a_cap_are_refused(hypothesis: str) -> None:
+    """inputs.py: "Lfull requires lfull_max_length_cap", so a cache with no cap is not Lfull."""
+    base = (
+        h5a_records(lambda s: set(range(100, 160 + s)), lambda s: set(range(100, 140 + s)))
+        if hypothesis == "H5a"
+        else supported_h5b_records()
+    )
+    records = with_setting_cache_fields(
+        with_input_cache_meta(base), InputSetting.LFULL, max_length_cap=None
+    )
+
+    with pytest.raises(ValueError, match=_NOT_ITS_SETTING + ".*requires lfull_max_length_cap"):
+        judge_hypotheses(records, make_rules())
+
+
+@pytest.mark.parametrize("hypothesis", ["H5a", "H5b"])
+def test_lfull_runs_holding_a_document_longer_than_the_cap_are_refused(hypothesis: str) -> None:
+    """Cap 513 passes the definition (> L512), but IMDB_LENGTHS has 700- and 1,500-token documents.
+
+    Lfull is never cut, so such a document cannot have come from a 513-token cache.
+    """
+    base = (
+        h5a_records(lambda s: set(range(100, 160 + s)), lambda s: set(range(100, 140 + s)))
+        if hypothesis == "H5a"
+        else supported_h5b_records()
+    )
+    records = with_setting_cache_fields(
+        with_input_cache_meta(base), InputSetting.LFULL, max_length_cap=513
+    )
+
+    over_cap = _NOT_ITS_SETTING + r".*\d+ tokens > Lfull max_length_cap 513"
+    with pytest.raises(ValueError, match=over_cap):
+        judge_hypotheses(records, make_rules())
+
+
+def test_l512_token_lengths_above_its_cap_are_not_refused() -> None:
+    """L512 token_length is the length before truncation, so 700/1,500 > 512 is expected."""
+    records = with_input_cache_meta(
+        h5a_records(lambda s: set(range(100, 160 + s)), lambda s: set(range(100, 140 + s)))
+    )
+    l512 = next(r for r in records if r.config.input_setting is InputSetting.L512)
+    assert max(p.token_length or 0 for p in l512.predictions) > 512
+
+    assert judge_hypotheses(records, make_rules()).judgments["H5a"].verdict == Verdict.SUPPORTED
+
+
+def test_lfull_cap_above_l512_is_accepted_as_configured() -> None:
+    """The Lfull cap is configured (ADR 0006: 4,096), so any cap above the L512 length passes."""
+    records = with_setting_cache_fields(
+        with_input_cache_meta(
+            h5a_records(lambda s: set(range(100, 160 + s)), lambda s: set(range(100, 140 + s)))
+        ),
+        InputSetting.LFULL,
+        max_length_cap=8192,
+    )
+
+    assert judge_hypotheses(records, make_rules()).judgments["H5a"].verdict == Verdict.SUPPORTED
+
+
+def test_l128_cache_must_carry_the_l128_cap_and_rule() -> None:
+    """L128 never enters H5a/H5b, but the check follows inputs.py for every capped setting."""
+    from layer_fusion.judgment import _LENGTH_COMPARISON_FREE_FIELDS, _require_one_cell
+
+    right = with_input_cache_meta(
+        [imdb_record(FusionMethod.F2, seed, InputSetting.L128, {1}) for seed in range(2)]
+    )
+    _require_one_cell("H5a", right, _LENGTH_COMPARISON_FREE_FIELDS)  # no error
+
+    wrong = with_setting_cache_fields(
+        right, InputSetting.L128, max_length_cap=512, truncation_rule="head_128_tail_382"
+    )
+    with pytest.raises(ValueError, match=_NOT_ITS_SETTING):
+        _require_one_cell("H5a", wrong, _LENGTH_COMPARISON_FREE_FIELDS)
+
+
+def test_cache_metadata_must_match_when_the_input_setting_is_not_free() -> None:
+    """Outside H5a/H5b (a B0-vs-F1 comparison) the cache metadata stays part of the cell."""
+    records = genre_records(lambda s: {1}, lambda s: {1})
+    stray = next(r for r in records if r.config.fusion_method is FusionMethod.F1)
+    meta = replace(_REAL_CACHE_META[InputSetting.L512], input_setting=None)
+    records = [
+        replace(r, config=replace(r.config, expected_cache_meta=meta))
+        if r is not stray
+        else replace(
+            r, config=replace(r.config, expected_cache_meta=replace(meta, max_length_cap=4096))
+        )
+        for r in records
+    ]
+
+    with pytest.raises(ValueError, match="one experiment cell.*expected_cache_meta"):
         judge_hypotheses(records, make_rules())
 
 
