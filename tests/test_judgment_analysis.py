@@ -500,6 +500,53 @@ def test_lfull_runs_must_stay_uncut_and_uncapped_below_l512(
         judge_hypotheses(records, make_rules())
 
 
+@pytest.mark.parametrize("hypothesis", ["H5a", "H5b"])
+def test_lfull_runs_without_a_cap_are_refused(hypothesis: str) -> None:
+    """inputs.py: "Lfull requires lfull_max_length_cap", so a cache with no cap is not Lfull."""
+    base = (
+        h5a_records(lambda s: set(range(100, 160 + s)), lambda s: set(range(100, 140 + s)))
+        if hypothesis == "H5a"
+        else supported_h5b_records()
+    )
+    records = with_setting_cache_fields(
+        with_input_cache_meta(base), InputSetting.LFULL, max_length_cap=None
+    )
+
+    with pytest.raises(ValueError, match=_NOT_ITS_SETTING + ".*requires lfull_max_length_cap"):
+        judge_hypotheses(records, make_rules())
+
+
+@pytest.mark.parametrize("hypothesis", ["H5a", "H5b"])
+def test_lfull_runs_holding_a_document_longer_than_the_cap_are_refused(hypothesis: str) -> None:
+    """Cap 513 passes the definition (> L512), but IMDB_LENGTHS has 700- and 1,500-token documents.
+
+    Lfull is never cut, so such a document cannot have come from a 513-token cache.
+    """
+    base = (
+        h5a_records(lambda s: set(range(100, 160 + s)), lambda s: set(range(100, 140 + s)))
+        if hypothesis == "H5a"
+        else supported_h5b_records()
+    )
+    records = with_setting_cache_fields(
+        with_input_cache_meta(base), InputSetting.LFULL, max_length_cap=513
+    )
+
+    over_cap = _NOT_ITS_SETTING + r".*\d+ tokens > Lfull max_length_cap 513"
+    with pytest.raises(ValueError, match=over_cap):
+        judge_hypotheses(records, make_rules())
+
+
+def test_l512_token_lengths_above_its_cap_are_not_refused() -> None:
+    """L512 token_length is the length before truncation, so 700/1,500 > 512 is expected."""
+    records = with_input_cache_meta(
+        h5a_records(lambda s: set(range(100, 160 + s)), lambda s: set(range(100, 140 + s)))
+    )
+    l512 = next(r for r in records if r.config.input_setting is InputSetting.L512)
+    assert max(p.token_length or 0 for p in l512.predictions) > 512
+
+    assert judge_hypotheses(records, make_rules()).judgments["H5a"].verdict == Verdict.SUPPORTED
+
+
 def test_lfull_cap_above_l512_is_accepted_as_configured() -> None:
     """The Lfull cap is configured (ADR 0006: 4,096), so any cap above the L512 length passes."""
     records = with_setting_cache_fields(

@@ -2,6 +2,9 @@
 
 Usage:
     python scripts/make_report_figures.py --runs-dir results/runs --output-dir docs/report/figures
+    python scripts/make_report_figures.py ... --overwrite   # replace existing figures
+
+Existing figures are never replaced without ``--overwrite``; the run then writes nothing.
 
 Only main-track records are used (debug and reproduction records are excluded, ADR 0004/0009).
 Axis labels are English on purpose: the figures must render without a Korean font installed.
@@ -79,17 +82,25 @@ def cell(
     setting: InputSetting | None = None,
     subset: LayerSubset = LayerSubset.ALL,
 ) -> dict[int, ResultRecord]:
-    """Records of one experiment cell keyed by seed."""
-    out = {
-        r.config.seed: r
-        for r in records
-        if r.config.dataset is dataset
-        and r.config.fusion_method is method
-        and r.config.data_amount is amount
-        and r.config.backbone_condition is backbone
-        and r.config.input_setting is setting
-        and r.config.layer_subset is subset
-    }
+    """Records of one experiment cell keyed by seed; a seed seen twice in the cell is an error."""
+    out: dict[int, ResultRecord] = {}
+    for r in records:
+        if not (
+            r.config.dataset is dataset
+            and r.config.fusion_method is method
+            and r.config.data_amount is amount
+            and r.config.backbone_condition is backbone
+            and r.config.input_setting is setting
+            and r.config.layer_subset is subset
+        ):
+            continue
+        seed = r.config.seed
+        if seed in out:
+            raise SystemExit(
+                f"duplicate seed {seed} in {dataset.value}/{method.value}/{amount.value}/"
+                f"{backbone.value}/{setting}: {out[seed].run_id!r} and {r.run_id!r}"
+            )
+        out[seed] = r
     if not out:
         raise SystemExit(
             f"no records for {dataset.value}/{method.value}/{amount.value}/"
@@ -354,10 +365,13 @@ def main(argv: list[str]) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--runs-dir", type=Path, default=Path("results/runs"))
     parser.add_argument("--output-dir", type=Path, default=Path("docs/report/figures"))
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="replace figures that already exist (default: refuse and write nothing)",
+    )
     args = parser.parse_args(argv)
 
-    records = select_main_records(load_result_records(args.runs_dir))
-    args.output_dir.mkdir(parents=True, exist_ok=True)
     jobs = {
         "fig1_mnli_methods.png": fig_mnli_methods,
         "fig2_effects.png": fig_effects,
@@ -365,6 +379,16 @@ def main(argv: list[str]) -> None:
         "fig4_layer_weights.png": fig_layer_weights,
         "fig5_learning_curves.png": fig_learning_curves,
     }
+    # Check every target before drawing any, so a refused run leaves no partial set behind.
+    existing = [name for name in jobs if (args.output_dir / name).exists()]
+    if existing and not args.overwrite:
+        raise SystemExit(
+            f"refusing to overwrite existing figures in {args.output_dir}: {', '.join(existing)}; "
+            "pass --overwrite to replace them"
+        )
+
+    records = select_main_records(load_result_records(args.runs_dir))
+    args.output_dir.mkdir(parents=True, exist_ok=True)
     for name, draw in jobs.items():
         draw(records, args.output_dir / name)
         print(f"[figures] wrote {args.output_dir / name}")

@@ -1,10 +1,11 @@
 """Render docs/report/final-report.md to an A4 PDF with a headless Chrome/Edge.
 
 Usage:
-    python scripts/build_report_pdf.py
+    python scripts/build_report_pdf.py --overwrite
     python scripts/build_report_pdf.py --browser "<path to chrome.exe or msedge.exe>"
 
-The Markdown is turned into HTML with markdown-it-py (installed with ``rich``), styled for print,
+An existing PDF is never replaced without ``--overwrite``.
+The Markdown is turned into HTML with markdown-it-py (the ``ml`` extra), styled for print,
 and printed by the browser so that Korean text, tables and the report figures keep their layout.
 The page count is printed so the 4-6 page limit of T-09b can be checked.
 """
@@ -109,10 +110,17 @@ def main(argv: list[str]) -> None:
     parser.add_argument("--source", type=Path, default=DEFAULT_SOURCE)
     parser.add_argument("--output", type=Path, default=None, help="default: <source>.pdf")
     parser.add_argument("--browser", default=None)
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="replace the PDF if it already exists (default: refuse)",
+    )
     args = parser.parse_args(argv)
 
     source = args.source.resolve()
     output = (args.output or source.with_suffix(".pdf")).resolve()
+    if output.exists() and not args.overwrite:
+        raise SystemExit(f"refusing to overwrite {output}; pass --overwrite to replace it")
     text = source.read_text(encoding="utf-8")
     title = next((ln[2:].strip() for ln in text.splitlines() if ln.startswith("# ")), source.stem)
     browser = find_browser(args.browser)

@@ -857,12 +857,33 @@ def _require_cache_meta_to_follow_input_setting(
                 f"{rec.config.input_setting!r} but differ in expected_cache_meta"
             )
         mismatch = _input_setting_definition_mismatch(meta, rec.config.input_setting)
+        if mismatch is None:
+            mismatch = _lfull_document_over_cap(meta, rec)
         if mismatch is not None:
             raise ValueError(
                 f"{hypothesis_id}: records must come from one experiment cell; "
                 f"{rec.run_id!r} has expected_cache_meta that does not match its input setting "
                 f"{rec.config.input_setting!r}: {mismatch}"
             )
+
+
+def _lfull_document_over_cap(meta: CacheMetadata, rec: ResultRecord) -> str | None:
+    """Why an Lfull record holds a document longer than its own cache cap, or None.
+
+    Lfull is never cut (``inputs.py`` raises on a document over the cap), so an Lfull record
+    whose prediction has ``token_length`` above ``max_length_cap`` cannot have come from that
+    cache. Only Lfull is checked: for L128 / L512 ``token_length`` is the length *before*
+    truncation, so documents longer than the cap are expected there.
+    """
+    if rec.config.input_setting is not InputSetting.LFULL or meta.max_length_cap is None:
+        return None
+    for pred in rec.predictions:
+        if pred.token_length is not None and pred.token_length > meta.max_length_cap:
+            return (
+                f"document {pred.doc_id!r} has {pred.token_length} tokens > Lfull "
+                f"max_length_cap {meta.max_length_cap}, but Lfull is never truncated"
+            )
+    return None
 
 
 def _input_setting_definition_mismatch(
@@ -872,8 +893,8 @@ def _input_setting_definition_mismatch(
 
     L128 / L512 are capped and cut by ``TRUNCATION_BUDGETS`` (head + tail), so both the cap and
     the rule name must equal the definition. Lfull is not cut; its cap is configured (ADR 0006:
-    4,096 or the longest document), so only a cap at or below the longest capped setting (L512)
-    is a mistake. Returns None when the metadata agrees.
+    4,096 or the longest document) and required (``inputs.py``), so a missing cap or a cap at or
+    below the longest capped setting (L512) is a mistake. Returns None when the metadata agrees.
     """
     expected_rule = truncation_rule_name(setting)
     if meta.truncation_rule != expected_rule:
@@ -882,7 +903,10 @@ def _input_setting_definition_mismatch(
         expected_cap = TRUNCATION_BUDGETS[setting][2]
         if meta.max_length_cap != expected_cap:
             return f"max_length_cap {meta.max_length_cap!r}, expected {expected_cap}"
-    elif setting is InputSetting.LFULL and meta.max_length_cap is not None:
+    elif setting is InputSetting.LFULL:
+        # inputs.py: "Lfull requires lfull_max_length_cap", so a cache without a cap is wrong.
+        if meta.max_length_cap is None:
+            return "max_length_cap None, but Lfull requires lfull_max_length_cap"
         longest_capped = max(total for _, _, total in TRUNCATION_BUDGETS.values())
         if meta.max_length_cap <= longest_capped:
             return (

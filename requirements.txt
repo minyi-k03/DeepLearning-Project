@@ -11,3 +11,4 @@ torch>=2.2
 transformers==5.23.0
 datasets>=2.18
 matplotlib>=3.8
+markdown-it-py>=3.0  # scripts/build_report_pdf.py (report Markdown -> HTML)
