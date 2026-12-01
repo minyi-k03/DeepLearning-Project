@@ -4,7 +4,7 @@
 // 실행 (pptxgenjs는 저장소 밖에 설치):
 //   NODE_PATH=<pptxgenjs가 설치된 node_modules> node docs/presentation/build_deck.js
 //   PPTX_SKILL_DIR=<pptx 스킬 경로>를 주면 테마 색을 deck에 기록한다(apply_theme.js).
-// 출력: docs/presentation/final-presentation.pptx (이미 있으면 --overwrite 없이는 덮어쓰지 않는다)
+// 출력: docs/presentation/층결합연구_고용민_차가원.pptx (이미 있으면 --overwrite 없이는 덮어쓰지 않는다)
 
 const fs = require("fs");
 const path = require("path");
@@ -12,7 +12,7 @@ const pptxgen = require("pptxgenjs");
 
 const HERE = __dirname;
 const FIG = path.join(HERE, "..", "report", "figures");
-const OUT = path.join(HERE, "final-presentation.pptx");
+const OUT = path.join(HERE, "층결합연구_고용민_차가원.pptx");
 
 if (fs.existsSync(OUT) && !process.argv.includes("--overwrite")) {
   console.error(`${OUT} already exists; pass --overwrite to rebuild`);
