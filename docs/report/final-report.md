@@ -151,8 +151,8 @@ ModernBERT-base의 백본을 고정하고 **여러 층의 벡터를 결합해** 
 ### 부록: 재현 정보
 
 - 레코드: 본 실험 120개 + 재현 6개. 차가원의 전송 검증은 누락·중복·오류 0이었다. 레코드는 `results/`(git 제외)에 있다.
-- 전송 묶음의 전체 SHA-256: **원본 확인 대기(TBD)**. 서로 다른 두 값(`7dc847fb…`, `6d2925e4…`)이 있어, 차가원이 metis 원본을 확인한 뒤 정확한 값을 전달할 예정이다. 받으면 이 자리에 적는다.
+- 전송 묶음의 전체 SHA-256: `6d2925e4ed33fbbf659f16c57952070ed66a573961b6f5b5386ed8f23cdc49d0`. 차가원이 metis 원본 `results/metis_results_for_yongmin_20261130.tar.gz`(70,859,112바이트, #36 전달 기록과 일치)에서 확인했다.
 - 판정 규칙 고정: `configs/decision_rules.yaml`은 PR #30 병합으로 2026-11-25에 `locked`가 되었다. 파일 안의 `freeze_date`는 기한인 2026-11-30으로 남아 있다(locked 파일이라 고치지 않았다).
 - 판정 코드: `python scripts/judge_and_report.py --runs-dir results/runs --rules configs/decision_rules.yaml --output-dir results/reports`. 이 보고서 작성 중 H5a/H5b가 실제 레코드의 캐시 메타데이터 차이 때문에 거부되는 오류를 고쳤다(커밋 `ac34d95`, 검사 보강 `2b837e3`). PR #38 리뷰 뒤에는 캐시의 상한·자르기 규칙이 입력 설정의 정의(`inputs.py`)와 맞는지, Lfull 캐시에 상한이 있고 그 상한보다 긴 문서가 없는지도 검사하도록 보강했다. 판정 기준값은 바꾸지 않았고, 보강 후 다시 돌린 판정과 표는 기존과 같다.
 - 그림: `python scripts/make_report_figures.py` (`docs/report/figures/`). 그림과 PDF(`scripts/build_report_pdf.py`)는 이미 있으면 덮어쓰지 않고, 바꿀 때만 `--overwrite`를 준다.
-- 층 벡터 추출 시간: **원본 확인 대기(TBD)**. 계획서 T-08b 기록의 합계는 약 8분 10초(MNLI 3분 1초, SST-2 28초, IMDB L128 53초·L512 1분 44초·Lfull 2분 4초)이지만, 캐시별 `report.json` 원본을 차가원이 확인하기 전이라 확정값으로 쓰지 않았다. SPEC은 이 값을 보고서에 한 번 적도록 한다.
+- 층 벡터 추출 시간: **439.69초(7분 19.69초)** = train 304.93초 + eval 134.76초. 캐시별 `data/cache/<캐시>/{train,eval}/report.json`의 `elapsed_seconds` 원본 합계이며 차가원이 metis에서 확인했다. 캐시별(train + eval)로는 MNLI 165.38초(157.33 + 8.05), SST-2 18.58초(18.28 + 0.30), IMDB L128 44.67초(22.47 + 22.20), L512 95.34초(48.11 + 47.23), Lfull 115.72초(58.74 + 56.98)다. (참고: 명령별 실행 시간 기준으로는 모델·데이터 로딩과 저장을 포함해 약 8분 10초(490초)다. T-08b 기록.)
