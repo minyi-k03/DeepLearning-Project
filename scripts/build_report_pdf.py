@@ -32,33 +32,36 @@ BROWSER_CANDIDATES = (
 )
 
 CSS = """
-@page { size: A4; margin: 15mm 16mm 15mm 16mm; }
+/* Readability first: page count is allowed to grow (T-09b asks 4-6 pages, see the plan). */
+@page { size: A4; margin: 20mm 20mm 20mm 20mm; }
 html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 body {
   font-family: "Noto Sans KR", "Malgun Gothic", "NanumGothic", sans-serif;
-  font-size: 9.4pt; line-height: 1.48; color: #111; background: #fff; margin: 0;
+  font-size: 10.2pt; line-height: 1.6; color: #111; background: #fff; margin: 0;
   word-break: keep-all; overflow-wrap: break-word;
 }
-h1 { font-size: 14.5pt; margin: 0 0 3pt; line-height: 1.3; }
-h2 { font-size: 11.5pt; margin: 10pt 0 3pt; border-bottom: 0.6pt solid #999; padding-bottom: 2pt;
+h1 { font-size: 17pt; margin: 0 0 8pt; line-height: 1.35; }
+h2 { font-size: 13.5pt; margin: 20pt 0 8pt; border-bottom: 0.8pt solid #999; padding-bottom: 4pt;
      break-after: avoid; }
-h3 { font-size: 10.2pt; margin: 7pt 0 2pt; break-after: avoid; }
-p, li { margin: 2.5pt 0; text-align: justify; }
-ul, ol { margin: 2.5pt 0; padding-left: 15pt; }
-hr { border: 0; border-top: 0.6pt solid #bbb; margin: 5pt 0; }
-code { font-family: Consolas, "D2Coding", monospace; font-size: 8.2pt; background: #f2f2f2;
+h3 { font-size: 11.5pt; margin: 14pt 0 5pt; break-after: avoid; }
+p { margin: 6pt 0; text-align: left; }
+li { margin: 4pt 0; text-align: left; }
+ul, ol { margin: 6pt 0; padding-left: 18pt; }
+li > ul { margin: 3pt 0 4pt; }
+hr { border: 0; border-top: 0.6pt solid #bbb; margin: 10pt 0; }
+code { font-family: Consolas, "D2Coding", monospace; font-size: 9pt; background: #f2f2f2;
        padding: 0 2pt; border-radius: 2pt; word-break: normal; overflow-wrap: anywhere; }
-table { border-collapse: collapse; margin: 2pt auto 5pt 0; font-size: 8pt; line-height: 1.3;
+table { border-collapse: collapse; margin: 4pt 0 12pt; font-size: 8.8pt; line-height: 1.45;
         break-inside: avoid; }
-th, td { border: 0.5pt solid #aaa; padding: 1.5pt 5pt; vertical-align: top; }
+th, td { border: 0.5pt solid #aaa; padding: 3.5pt 6pt; vertical-align: top; }
 td:first-child { white-space: nowrap; }
 th { background: #eee; }
 /* Keep a table title ("표 1. ...") on the same page as its table. */
-p:has(+ table) { break-after: avoid; margin-bottom: 1pt; }
-img { display: block; margin: 3pt auto 1pt; max-width: 74%; break-inside: avoid; }
-img[src$="fig4_layer_weights.png"] { max-width: 60%; }
-p:has(> img) { text-align: center; margin: 1pt 0; break-inside: avoid; break-after: avoid; }
-.caption { text-align: center; font-size: 8.2pt; color: #333; margin: 0 0 4pt; }
+p:has(+ table) { break-after: avoid; margin-bottom: 3pt; }
+img { display: block; margin: 8pt auto 3pt; max-width: 82%; break-inside: avoid; }
+img[src$="fig4_layer_weights.png"] { max-width: 70%; }
+p:has(> img) { text-align: center; margin: 2pt 0; break-inside: avoid; break-after: avoid; }
+.caption { text-align: center; font-size: 9pt; color: #333; margin: 0 0 12pt; }
 """
 
 

@@ -17,6 +17,7 @@ from scipy.stats import binomtest, spearmanr
 
 from layer_fusion.contracts import (
     BackboneCondition,
+    CacheMetadata,
     DataAmount,
     DatasetName,
     DecisionRules,
@@ -33,6 +34,7 @@ from layer_fusion.contracts import (
     TrackKind,
     Verdict,
 )
+from layer_fusion.inputs import TRUNCATION_BUDGETS, truncation_rule_name
 from layer_fusion.layers import EMBEDDING_SLOT, GLOBAL_LAYERS, slots_for_subset
 
 _CRITERIA_FIELDS = (
@@ -829,8 +831,10 @@ def _require_cache_meta_to_follow_input_setting(
 
     ``_cell_value`` blanks ``input_setting`` / ``max_length_cap`` / ``truncation_rule`` so that
     L512 and Lfull records can sit in one comparison. That must not hide a record whose cache
-    metadata names another input setting than its own, or two records of the same input setting
-    that were built with different caches.
+    metadata names another input setting than its own, two records of the same input setting
+    that were built with different caches, or a cache whose cap and truncation rule contradict
+    the definition of its own input setting (``inputs.py``) even though every run of that setting
+    shares the mistake.
     """
     if "input_setting" not in free_fields:
         return
@@ -852,6 +856,40 @@ def _require_cache_meta_to_follow_input_setting(
                 f"{first.run_id!r} and {rec.run_id!r} share input setting "
                 f"{rec.config.input_setting!r} but differ in expected_cache_meta"
             )
+        mismatch = _input_setting_definition_mismatch(meta, rec.config.input_setting)
+        if mismatch is not None:
+            raise ValueError(
+                f"{hypothesis_id}: records must come from one experiment cell; "
+                f"{rec.run_id!r} has expected_cache_meta that does not match its input setting "
+                f"{rec.config.input_setting!r}: {mismatch}"
+            )
+
+
+def _input_setting_definition_mismatch(
+    meta: CacheMetadata, setting: InputSetting | None
+) -> str | None:
+    """Why ``meta`` contradicts the single definition of ``setting`` in ``inputs.py``.
+
+    L128 / L512 are capped and cut by ``TRUNCATION_BUDGETS`` (head + tail), so both the cap and
+    the rule name must equal the definition. Lfull is not cut; its cap is configured (ADR 0006:
+    4,096 or the longest document), so only a cap at or below the longest capped setting (L512)
+    is a mistake. Returns None when the metadata agrees.
+    """
+    expected_rule = truncation_rule_name(setting)
+    if meta.truncation_rule != expected_rule:
+        return f"truncation_rule {meta.truncation_rule!r}, expected {expected_rule!r}"
+    if setting in TRUNCATION_BUDGETS:
+        expected_cap = TRUNCATION_BUDGETS[setting][2]
+        if meta.max_length_cap != expected_cap:
+            return f"max_length_cap {meta.max_length_cap!r}, expected {expected_cap}"
+    elif setting is InputSetting.LFULL and meta.max_length_cap is not None:
+        longest_capped = max(total for _, _, total in TRUNCATION_BUDGETS.values())
+        if meta.max_length_cap <= longest_capped:
+            return (
+                f"max_length_cap {meta.max_length_cap!r}, but Lfull is not capped at or below "
+                f"{longest_capped}"
+            )
+    return None
 
 
 def _records_by_seed(records: Sequence[ResultRecord], label: str) -> dict[int, ResultRecord]:
