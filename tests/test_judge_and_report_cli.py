@@ -4,13 +4,28 @@ from __future__ import annotations
 
 import csv
 import importlib.util
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 pytest.importorskip("torch")
 
-from layer_fusion.contracts import FusionMethod, RunKind  # noqa: E402
+from layer_fusion.contracts import (  # noqa: E402
+    BackboneCondition,
+    CacheMetadata,
+    DataAmount,
+    DatasetName,
+    FusionMethod,
+    InputSetting,
+    PredictionRecord,
+    ResultRecord,
+    RunConfig,
+    RunKind,
+    Verdict,
+)
+from layer_fusion.inputs import assign_length_bucket  # noqa: E402
+from layer_fusion.layers import NUM_LAYER_VECTORS  # noqa: E402
 from layer_fusion.records import save_result_record  # noqa: E402
 from layer_fusion.runner import run_experiment  # noqa: E402
 
@@ -143,3 +158,196 @@ def test_existing_report_is_never_overwritten(  # type: ignore[no-untyped-def]
 def test_missing_runs_directory_is_refused(tmp_path: Path) -> None:
     with pytest.raises(SystemExit, match="no runs directory"):
         cli.main(_args(tmp_path / "nope", tmp_path / "report", "--allow-draft-rules"))
+
+
+# --- PR #41 review: one F1 Lfull document with a broken length (H5b auxiliary arm) ----------
+
+# docs 0-99 fit in 512 tokens, 100-149 are 513-1024 long, 150-199 are over 1024.
+_IMDB_LENGTHS = [300] * 100 + [700] * 50 + [1500] * 50
+_LFULL_CAP = 4096
+
+
+def _cache_meta(setting: InputSetting) -> CacheMetadata:
+    """The cache metadata matrix.py gives each input setting (Lfull cap 4,096, ADR 0006)."""
+    cap, rule = {
+        InputSetting.L512: (512, "head_128_tail_382"),
+        InputSetting.LFULL: (_LFULL_CAP, "none"),
+    }[setting]
+    return CacheMetadata(
+        model_name="answerdotai/ModernBERT-base",
+        transformers_version="5.23.0",
+        attn_implementation="sdpa",
+        torch_compile=False,
+        input_setting=setting,
+        max_length_cap=cap,
+        truncation_rule=rule,
+        include_special_tokens_in_pool=True,
+        dtype="float16",
+    )
+
+
+def _imdb_record(
+    method: FusionMethod, setting: InputSetting, seed: int, errors: set[int]
+) -> ResultRecord:
+    """One frozen IMDB run; seed 0 selects the learning rate and seeds 1, 2 reuse it."""
+    predictions = []
+    for i, length in enumerate(_IMDB_LENGTHS):
+        label = i % 2
+        predictions.append(
+            PredictionRecord(
+                doc_id=f"imdb-{i:05d}",
+                label=label,
+                prediction=1 - label if i in errors else label,
+                token_length=length,
+                length_bucket=assign_length_bucket(length),
+            )
+        )
+    selection = seed == 0
+    config = RunConfig(
+        dataset=DatasetName.IMDB,
+        data_amount=DataAmount.FULL,
+        fusion_method=method,
+        backbone_condition=BackboneCondition.FROZEN,
+        seed=seed,
+        input_setting=setting,
+        expected_cache_meta=_cache_meta(setting),
+        fixed_lr=None if selection else 1e-3,
+        lr_selection_seed=None if selection else 0,
+    )
+    return ResultRecord(
+        run_id=f"imdb-full-{method.value}-all-frozen-{setting.value}-s{seed}-main",
+        config=config,
+        selected_lr=1e-3,
+        lr_tuning_scores={1e-3: 0.1},
+        eval_error_rate=len(errors) / len(_IMDB_LENGTHS),
+        predictions=predictions,
+        trainable_params=1538 if method is FusionMethod.B0 else 1561,
+        train_seconds=1.0,
+        layer_weights=[1 / NUM_LAYER_VECTORS] * NUM_LAYER_VECTORS
+        if method is FusionMethod.F2
+        else None,
+        lr_selection_seed=0,
+    )
+
+
+# (L512 errors, Lfull errors) per method as functions of the seed: the longer input helps F2
+# more than B0, so the locked rules judge H5b supported.
+_H5B_ERRORS = {
+    FusionMethod.B0: (lambda s: set(range(100, 180 + s)), lambda s: set(range(100, 170))),
+    FusionMethod.F1: (lambda s: set(range(100, 170 + s)), lambda s: set(range(100, 150))),
+    FusionMethod.F2: (lambda s: set(range(100, 160 + s)), lambda s: set(range(100, 130))),
+}
+
+
+def _h5b_records() -> list[ResultRecord]:
+    """B0/F1/F2 x L512/Lfull x 3 seeds of the IMDB length experiment, every length intact."""
+    return [
+        _imdb_record(method, setting, seed, fn(seed))
+        for method, (l512, lfull) in _H5B_ERRORS.items()
+        for seed in range(3)
+        for setting, fn in ((InputSetting.L512, l512), (InputSetting.LFULL, lfull))
+    ]
+
+
+def _break_one_long_lfull_length(
+    records: list[ResultRecord], method: FusionMethod, token_length: int | None
+) -> tuple[list[ResultRecord], str, str]:
+    """Set ``token_length`` of one long document in one Lfull run of ``method``; bucket kept.
+
+    Returns the records, the changed run id and the changed document id.
+    """
+    target = next(
+        r
+        for r in records
+        if r.config.fusion_method is method and r.config.input_setting is InputSetting.LFULL
+    )
+    doc = next(p for p in target.predictions if (p.token_length or 0) > 512)
+    changed = replace(
+        target,
+        predictions=[
+            replace(p, token_length=token_length) if p is doc else p for p in target.predictions
+        ],
+    )
+    return [changed if r is target else r for r in records], target.run_id, doc.doc_id
+
+
+def _save_all(records: list[ResultRecord], runs: Path) -> Path:
+    for record in records:
+        save_result_record(record, runs)
+    return runs
+
+
+def _rows(path: Path) -> list[dict[str, str]]:
+    with open(path, encoding="utf-8") as handle:
+        return list(csv.DictReader(handle))
+
+
+@pytest.mark.parametrize(
+    ("token_length", "reason"),
+    [
+        (None, "has no token_length"),
+        (5000, f"has 5000 tokens > Lfull max_length_cap {_LFULL_CAP}"),
+    ],
+    ids=["length-missing", "length-over-cap"],
+)
+def test_one_broken_f1_lfull_length_skips_only_the_split_and_the_report_is_written(  # type: ignore[no-untyped-def]
+    token_length: int | None, reason: str, tmp_path: Path, capsys
+) -> None:
+    """F1 only feeds the H5b split: the CLI must still judge H5b and write every report file.
+
+    The broken run is kept out of the document-level tables only, so neither the missing nor
+    the 5,000-token length reaches the view-ratio or length-bucket numbers.
+    """
+    intact = _h5b_records()
+    broken, run_id, doc_id = _break_one_long_lfull_length(intact, FusionMethod.F1, token_length)
+    baseline_out, out = tmp_path / "baseline_report", tmp_path / "report"
+    baseline = cli.main(_args(_save_all(intact, tmp_path / "intact_runs"), baseline_out))
+    capsys.readouterr()
+
+    paths = cli.main(_args(_save_all(broken, tmp_path / "runs"), out))
+
+    printed = capsys.readouterr().out
+    assert f"H5b decomposition skipped: F1 Lfull run {run_id!r}" in printed
+    assert doc_id in printed and reason in printed
+    assert sorted(p.name for p in paths) == sorted(p.name for p in baseline)
+    h5b = [row for row in _rows(out / "hypothesis_table.csv") if row["hypothesis_id"] == "H5b"]
+    assert [row["verdict"] for row in h5b] == [Verdict.SUPPORTED.value]
+    for name in ("hypothesis_table.csv", "summary_table.csv", "view_ratio_table.csv"):
+        assert (out / name).read_bytes() == (baseline_out / name).read_bytes(), name
+
+    def is_f1_lfull(row: dict[str, str]) -> bool:
+        return row["fusion_method"] == "F1" and row["input_setting"] == "Lfull"
+
+    buckets, baseline_buckets = (
+        _rows(out / "length_bucket_table.csv"),
+        _rows(baseline_out / "length_bucket_table.csv"),
+    )
+    assert [r for r in buckets if not is_f1_lfull(r)] == [
+        r for r in baseline_buckets if not is_f1_lfull(r)
+    ]
+    f1_lfull = [r for r in buckets if is_f1_lfull(r)]
+    assert f1_lfull and {r["n_seeds"] for r in f1_lfull} == {"2"}
+    assert [(r["length_bucket"], r["n_docs"]) for r in f1_lfull] == [
+        (r["length_bucket"], r["n_docs"]) for r in baseline_buckets if is_f1_lfull(r)
+    ]
+
+
+@pytest.mark.parametrize("method", [FusionMethod.B0, FusionMethod.F2])
+@pytest.mark.parametrize(
+    ("token_length", "reason"),
+    [
+        (None, "has no token_length"),
+        (5000, f"has 5000 tokens > Lfull max_length_cap {_LFULL_CAP}"),
+    ],
+    ids=["length-missing", "length-over-cap"],
+)
+def test_a_broken_b0_or_f2_lfull_length_is_still_refused(
+    method: FusionMethod, token_length: int | None, reason: str, tmp_path: Path
+) -> None:
+    """B0 and F2 decide H5b, so their Lfull length check stays strict: no report at all."""
+    broken, _, _ = _break_one_long_lfull_length(_h5b_records(), method, token_length)
+    out = tmp_path / "report"
+
+    with pytest.raises(SystemExit, match=reason):
+        cli.main(_args(_save_all(broken, tmp_path / "runs"), out))
+    assert not out.exists()

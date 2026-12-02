@@ -1488,7 +1488,8 @@ def _h5b_decomposition(
         _require_one_cell(hypothesis_id, [*b0[setting], *f1[setting], *f2[setting]])
     # The check above keeps the input setting fixed, so the cache/length checks that follow the
     # input setting never ran on F1 (B0 and F2 get them in _evaluate_h5b). Run them across both
-    # settings, as for B0/F2: an Lfull document over the cap is refused here.
+    # settings, as for B0/F2. _evaluate_h5b skips the split before an F1 Lfull length gap gets
+    # here (_f1_lfull_length_gaps), so this only guards a caller that did not.
     _require_one_cell(
         hypothesis_id,
         [*f1[InputSetting.L512], *f1[InputSetting.LFULL]],
@@ -1520,15 +1521,36 @@ def _h5b_decomposition(
     }
 
 
+# ``details`` key of the H5b judgment: run id -> reason for every F1 Lfull run whose document
+# lengths fail the Lfull cap check (``_lfull_document_over_cap``). Those runs fed nothing, and
+# the report keeps them out of its document-level tables (reporting.py).
+F1_LFULL_LENGTH_GAPS = "f1_lfull_length_gaps"
+
+
+def _f1_lfull_length_gaps(
+    arms: dict[FusionMethod, dict[InputSetting, list[ResultRecord]]],
+) -> dict[str, str]:
+    """Run id -> reason for every F1 Lfull run with a document missing ``token_length`` or over
+    the Lfull cap (the same check B0/F2 must pass, ``_lfull_document_over_cap``)."""
+    gaps: dict[str, str] = {}
+    for rec in arms[FusionMethod.F1][InputSetting.LFULL]:
+        meta = rec.config.expected_cache_meta
+        reason = None if meta is None else _lfull_document_over_cap(meta, rec)
+        if reason is not None:
+            gaps[rec.run_id] = reason
+    return gaps
+
+
 def _decomposition_obstacle(
     arms: dict[FusionMethod, dict[InputSetting, list[ResultRecord]]],
+    length_gaps: dict[str, str],
 ) -> str | None:
     """Why the auxiliary F1 split cannot be made, else ``None``.
 
-    F1 only feeds the decomposition, so a gap costs the split, not the F2 verdict. Gaps are:
-    F1 missing, F1 on other seeds, or an F1 Lfull document without ``token_length`` (it cannot
-    be checked against the Lfull cap, see ``_lfull_document_over_cap``). A length that
-    contradicts the cache is not a gap; ``_h5b_decomposition`` refuses it.
+    F1 only feeds the decomposition, so a gap costs the split, not the F2 verdict (PR #41
+    review). Gaps are: F1 missing, F1 on other seeds, or an F1 Lfull run in ``length_gaps``
+    (a document without ``token_length`` or longer than the Lfull cap). B0 and F2 decide H5b,
+    so their lengths are still refused (``_evaluate_h5b``).
     """
     if not all(arms[FusionMethod.F1].values()):
         return "no F1 runs at both input settings"
@@ -1539,16 +1561,10 @@ def _decomposition_obstacle(
     }
     if len(seed_sets) != 1:
         return "B0, F1 and F2 runs must cover the same seeds"
-    for rec in arms[FusionMethod.F1][InputSetting.LFULL]:
-        meta = rec.config.expected_cache_meta
-        if meta is None or meta.max_length_cap is None:
-            continue  # same scope as _lfull_document_over_cap
-        missing = next((p.doc_id for p in rec.predictions if p.token_length is None), None)
-        if missing is not None:
-            return (
-                f"F1 Lfull run {rec.run_id!r}: document {missing!r} has no token_length, so it "
-                f"cannot be checked against Lfull max_length_cap {meta.max_length_cap}"
-            )
+    if length_gaps:
+        return "; ".join(
+            f"F1 Lfull run {run_id!r}: {reason}" for run_id, reason in length_gaps.items()
+        )
     return None
 
 
@@ -1561,7 +1577,9 @@ def _evaluate_h5b(
 
     F2 decides; F1 is auxiliary and only feeds ``details["decomposition"]`` (``None`` with the
     reason in ``details["decomposition_skipped"]`` when F1 runs are missing, on other seeds or
-    lack an Lfull ``token_length``). Judged on the whole evaluation set.
+    hold an Lfull document without ``token_length`` or over the cap). The F1 Lfull runs whose
+    lengths failed are listed in ``details[F1_LFULL_LENGTH_GAPS]`` (empty when none did).
+    Judged on the whole evaluation set.
     """
     methods = (FusionMethod.B0, FusionMethod.F1, FusionMethod.F2)
     arms = {
@@ -1583,7 +1601,9 @@ def _evaluate_h5b(
         rules,
         ("F2", "B0"),
     )
-    skipped = _decomposition_obstacle(arms)
+    length_gaps = _f1_lfull_length_gaps(arms)
+    judgment.details[F1_LFULL_LENGTH_GAPS] = length_gaps
+    skipped = _decomposition_obstacle(arms, length_gaps)
     judgment.details["decomposition"] = (
         _h5b_decomposition("H5b", arms) if skipped is None else None
     )

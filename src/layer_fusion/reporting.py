@@ -22,7 +22,7 @@ from layer_fusion.contracts import (
     RunConfig,
 )
 from layer_fusion.inputs import assign_length_bucket, compute_view_ratio, max_length_cap
-from layer_fusion.judgment import select_main_records
+from layer_fusion.judgment import F1_LFULL_LENGTH_GAPS, select_main_records
 from layer_fusion.layers import EMBEDDING_SLOT, slots_for_subset
 
 
@@ -178,14 +178,31 @@ def _check_learning_rate(key: _Cell, cell: Sequence[ResultRecord]) -> None:
             )
 
 
-def _check_cell(key: _Cell, cell: Sequence[ResultRecord]) -> None:
+def _length_unchecked_runs(judgment: JudgmentReport) -> frozenset[str]:
+    """Runs the judgment seam left out because their document lengths fail the Lfull cap check.
+
+    Only the auxiliary F1 Lfull runs of H5b can be listed (PR #41 review): their eval error rate
+    still counts, but their per-document lengths cannot be trusted, so the document-level checks
+    and tables skip them. Every other run keeps the full checks.
+    """
+    h5b = judgment.judgments.get("H5b")
+    return frozenset() if h5b is None else frozenset(h5b.details.get(F1_LFULL_LENGTH_GAPS, {}))
+
+
+def _check_cell(
+    key: _Cell, cell: Sequence[ResultRecord], unchecked: frozenset[str] = frozenset()
+) -> None:
     """Refuse what would make a seed mean +- std lie about the cell.
 
     That is a seed counted twice, a run trained under another setting (epochs, batch size, ...),
     mixed learning rates or broken LR-reuse provenance, or seeds evaluated on different documents.
+    A run in ``unchecked`` (``_length_unchecked_runs``) must still evaluate the same doc ids, but
+    its lengths and buckets are not compared.
     """
+    checked = [r for r in cell if r.run_id not in unchecked]
+    reference_docs = _documents(checked[0]) if checked else None
+    reference_ids = sorted(p.doc_id for p in cell[0].predictions)
     reference = cell[0]
-    reference_docs = _documents(reference)
     seeds = {reference.config.seed}
     for record in cell[1:]:
         if record.config.seed in seeds:
@@ -202,7 +219,12 @@ def _check_cell(key: _Cell, cell: Sequence[ResultRecord]) -> None:
                 f"runs {reference.run_id!r} and {record.run_id!r} of cell {key} differ in "
                 f"{differing}; seeds may differ only in {sorted(_SEED_FREE_FIELDS)}"
             )
-        if _documents(record) != reference_docs:
+    for record in cell:
+        if record.run_id in unchecked:
+            same = sorted(p.doc_id for p in record.predictions) == reference_ids
+        else:
+            same = _documents(record) == reference_docs
+        if not same:
             raise ValueError(
                 f"runs {reference.run_id!r} and {record.run_id!r} of cell {key}: seeds must be "
                 "evaluated on the same documents (doc ids, token lengths and buckets)"
@@ -210,13 +232,15 @@ def _check_cell(key: _Cell, cell: Sequence[ResultRecord]) -> None:
     _check_learning_rate(key, cell)
 
 
-def _cells(main_records: Sequence[ResultRecord]) -> dict[_Cell, list[ResultRecord]]:
+def _cells(
+    main_records: Sequence[ResultRecord], unchecked: frozenset[str] = frozenset()
+) -> dict[_Cell, list[ResultRecord]]:
     """Group main records (debug and reproduction already dropped) into checked cells."""
     cells: dict[_Cell, list[ResultRecord]] = defaultdict(list)
     for record in main_records:
         cells[_cell_key(record)].append(record)
     for key, cell in cells.items():
-        _check_cell(key, cell)
+        _check_cell(key, cell, unchecked)
     return cells
 
 
@@ -251,16 +275,22 @@ def generate_summary_table(records: Sequence[ResultRecord]) -> list[dict[str, ob
 
 
 def _length_bucket_rows(
-    cells: dict[_Cell, list[ResultRecord]], min_bucket_samples: int | None
+    cells: dict[_Cell, list[ResultRecord]],
+    min_bucket_samples: int | None,
+    unchecked: frozenset[str] = frozenset(),
 ) -> list[dict[str, object]]:
     """Per cell and length bucket: document count and error rate (mean +- std over seeds).
 
     The seeds of a cell share their documents (``_check_cell``), so every seed has the same
-    count per bucket. ``below_min_samples`` stays ``None`` while the threshold is undecided
+    count per bucket. A run in ``unchecked`` has untrusted lengths and is left out, which
+    ``n_seeds`` shows. ``below_min_samples`` stays ``None`` while the threshold is undecided
     (SPEC §결정 필요 사항).
     """
     rows: list[dict[str, object]] = []
-    for key, cell in cells.items():
+    for key, all_seeds in cells.items():
+        cell = [r for r in all_seeds if r.run_id not in unchecked]
+        if not cell:
+            continue
         for bucket in LengthBucket:
             in_bucket = [[p for p in r.predictions if p.length_bucket is bucket] for r in cell]
             n_docs = len(in_bucket[0])
@@ -288,7 +318,9 @@ def _length_bucket_rows(
 _cached_view_ratio = cache(compute_view_ratio)  # O(length) each; many documents share a length
 
 
-def _view_ratio_rows(main_records: Sequence[ResultRecord]) -> list[dict[str, object]]:
+def _view_ratio_rows(
+    main_records: Sequence[ResultRecord], unchecked: frozenset[str] = frozenset()
+) -> list[dict[str, object]]:
     """Mean local-layer view ratio per input setting and length bucket, one row set per setting.
 
     The view ratio is a property of the document and the model input, not of the fusion method,
@@ -296,12 +328,12 @@ def _view_ratio_rows(main_records: Sequence[ResultRecord]) -> list[dict[str, obj
     runs must share their documents. The ratio uses the input length the model actually saw:
     L128/L512 cut a longer review to 128/512 tokens (SPEC US 18, 19). Lfull does not cut; a
     review over the Lfull cap is refused at tokenization (inputs.py), so its input length is
-    its token length.
+    its token length. A run in ``unchecked`` has untrusted lengths and is left out.
     """
     documents: dict[str, dict[str, _Document]] = {}
     for record in main_records:
         setting = record.config.input_setting
-        if setting is None or not record.predictions:
+        if setting is None or not record.predictions or record.run_id in unchecked:
             continue
         docs = _documents(record)
         if docs != documents.setdefault(setting.value, docs):
@@ -504,14 +536,16 @@ def generate_report_artifacts(
     (ADR 0004, 0009). A table with no rows is not written. Existing report artifacts in
     ``output_dir`` are refused before writing so previous outputs are neither overwritten nor left
     behind alongside a newer export (AGENTS.md §7). ``min_bucket_samples`` is the length-bucket
-    minimum sample rule (TBD until locked).
+    minimum sample rule (TBD until locked). Runs whose lengths the judgment left unchecked
+    (``_length_unchecked_runs``) stay in every table except the length-bucket and view-ratio ones.
     """
     main = select_main_records(records)
-    cells = _cells(main)
+    unchecked = _length_unchecked_runs(judgment)
+    cells = _cells(main, unchecked)
     tables = {
         "summary_table.csv": _summary_rows(cells),
-        "length_bucket_table.csv": _length_bucket_rows(cells, min_bucket_samples),
-        "view_ratio_table.csv": _view_ratio_rows(main),
+        "length_bucket_table.csv": _length_bucket_rows(cells, min_bucket_samples, unchecked),
+        "view_ratio_table.csv": _view_ratio_rows(main, unchecked),
         "layer_weights_table.csv": _layer_weight_rows(cells),
         "hypothesis_table.csv": _hypothesis_rows(judgment),
     }

@@ -31,6 +31,7 @@ from layer_fusion.contracts import (
     TrackKind,
     Verdict,
 )
+from layer_fusion.judgment import F1_LFULL_LENGTH_GAPS
 from layer_fusion.reporting import generate_report_artifacts, generate_summary_table
 
 
@@ -447,6 +448,62 @@ def test_seeds_evaluated_on_different_documents_are_refused(
 
     with pytest.raises(ValueError, match="same documents"):
         generate_report_artifacts(records, JudgmentReport(judgments={}), tmp_path)
+
+
+def h5b_left_unchecked(*run_ids: str) -> JudgmentReport:
+    """A judgment whose H5b split skipped these F1 Lfull runs for their lengths (PR #41)."""
+    h5b = HypothesisJudgment(
+        "H5b",
+        "confirmatory",
+        Verdict.SUPPORTED,
+        details={F1_LFULL_LENGTH_GAPS: {run_id: "has no token_length" for run_id in run_ids}},
+    )
+    return JudgmentReport(judgments={"H5b": h5b})
+
+
+def without_one_length(record: ResultRecord) -> ResultRecord:
+    """The last document loses its token_length; its bucket is kept."""
+    record.predictions[-1] = replace(record.predictions[-1], token_length=None)
+    return record
+
+
+@pytest.mark.parametrize(
+    "seed_1",
+    [
+        pytest.param(
+            lambda: make_imdb_record(FusionMethod.F1, 1, set(), docs=IMDB_DOCS[:-1]),
+            id="one-document-fewer",
+        ),
+        pytest.param(
+            lambda: renamed(make_imdb_record(FusionMethod.F1, 1, set()), "other"),
+            id="same-counts-other-documents",
+        ),
+    ],
+)
+def test_a_run_left_unchecked_by_h5b_must_still_evaluate_the_same_documents(
+    tmp_path: Path, seed_1: Callable[[], ResultRecord]
+) -> None:
+    """Only the lengths of a listed run are skipped; its doc ids are still compared."""
+    unchecked = without_one_length(seed_1())
+    unchecked.config = replace(unchecked.config, input_setting=InputSetting.LFULL)
+    records = [
+        make_imdb_record(FusionMethod.F1, 0, set(), input_setting=InputSetting.LFULL),
+        unchecked,
+    ]
+
+    with pytest.raises(ValueError, match="same documents"):
+        generate_report_artifacts(records, h5b_left_unchecked(records[1].run_id), tmp_path)
+
+
+def test_a_broken_length_in_a_run_h5b_did_not_list_is_still_refused(tmp_path: Path) -> None:
+    """Listing one run never relaxes another: its length/bucket mismatch is refused as before."""
+    listed = make_imdb_record(FusionMethod.F1, 0, set(), input_setting=InputSetting.LFULL)
+    other = without_one_length(
+        make_imdb_record(FusionMethod.B0, 0, set(), input_setting=InputSetting.LFULL)
+    )
+
+    with pytest.raises(ValueError, match="does not match length bucket"):
+        generate_report_artifacts([listed, other], h5b_left_unchecked(listed.run_id), tmp_path)
 
 
 def test_mnli_seeds_evaluated_on_different_documents_are_refused() -> None:

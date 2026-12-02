@@ -29,6 +29,7 @@ from layer_fusion.contracts import (
 )
 from layer_fusion.inputs import assign_length_bucket
 from layer_fusion.judgment import (
+    F1_LFULL_LENGTH_GAPS,
     compute_center_of_gravity,
     compute_global_layer_weight_ratio,
     judge_hypotheses,
@@ -664,15 +665,51 @@ def test_h5b_skips_the_decomposition_when_one_f1_lfull_document_has_no_token_len
     assert doc_id in skipped
 
 
-def test_h5b_refuses_an_f1_lfull_document_longer_than_the_cap() -> None:
-    """A length that contradicts the cache is a wrong record, not a gap: refuse, as for F2/B0."""
-    records, _, _ = with_one_f1_lfull_document(
+def test_h5b_skips_the_decomposition_when_one_f1_lfull_document_is_longer_than_the_cap() -> None:
+    """PR #41 review: an F1 length over the cap also costs only the auxiliary split.
+
+    F2 and B0 decide H5b, so the verdict stands; the split and the reason name the run and the
+    document. (A B0/F2 length over the cap is still refused, see
+    ``test_lfull_runs_holding_a_document_longer_than_the_cap_are_refused``.)
+    """
+    records, run_id, doc_id = with_one_f1_lfull_document(
         with_input_cache_meta(supported_h5b_records()), token_length=5000
     )
 
-    over_cap = _NOT_ITS_SETTING + r".*5000 tokens > Lfull max_length_cap 4096"
-    with pytest.raises(ValueError, match=raised_by("H5b", over_cap)):
-        judge_only(records, "H5b")
+    h5b = judge_hypotheses(records, make_rules()).judgments["H5b"]
+
+    assert h5b.verdict == Verdict.SUPPORTED
+    assert h5b.details["decomposition"] is None
+    skipped = h5b.details["decomposition_skipped"]
+    assert "5000 tokens > Lfull max_length_cap 4096" in skipped
+    assert run_id in skipped
+    assert doc_id in skipped
+
+
+@pytest.mark.parametrize("token_length", [None, 5000])
+def test_h5b_names_every_f1_lfull_run_whose_lengths_were_left_unchecked(
+    token_length: int | None,
+) -> None:
+    """The report keeps exactly these runs out of its document-level tables, so list them."""
+    records, run_id, _ = with_one_f1_lfull_document(
+        with_input_cache_meta(supported_h5b_records()), token_length=token_length
+    )
+
+    details = judge_hypotheses(records, make_rules()).judgments["H5b"].details
+
+    assert list(details[F1_LFULL_LENGTH_GAPS]) == [run_id]
+    assert details[F1_LFULL_LENGTH_GAPS][run_id] in details["decomposition_skipped"]
+
+
+def test_h5b_lists_no_unchecked_run_when_every_f1_lfull_length_is_intact() -> None:
+    details = (
+        judge_hypotheses(with_input_cache_meta(supported_h5b_records()), make_rules())
+        .judgments["H5b"]
+        .details
+    )
+
+    assert details["decomposition"] is not None
+    assert details[F1_LFULL_LENGTH_GAPS] == {}
 
 
 def test_lfull_cap_above_l512_is_accepted_as_configured() -> None:
