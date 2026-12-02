@@ -1486,6 +1486,14 @@ def _h5b_decomposition(
     b0, f1, f2 = arms[FusionMethod.B0], arms[FusionMethod.F1], arms[FusionMethod.F2]
     for setting in _LONG_INPUT_SETTINGS:
         _require_one_cell(hypothesis_id, [*b0[setting], *f1[setting], *f2[setting]])
+    # The check above keeps the input setting fixed, so the cache/length checks that follow the
+    # input setting never ran on F1 (B0 and F2 get them in _evaluate_h5b). Run them across both
+    # settings, as for B0/F2: an Lfull document over the cap is refused here.
+    _require_one_cell(
+        hypothesis_id,
+        [*f1[InputSetting.L512], *f1[InputSetting.LFULL]],
+        _LENGTH_COMPARISON_FREE_FIELDS,
+    )
     error = {
         (method, setting): _mean_error(arm[setting])
         for method, arm in arms.items()
@@ -1515,9 +1523,12 @@ def _h5b_decomposition(
 def _decomposition_obstacle(
     arms: dict[FusionMethod, dict[InputSetting, list[ResultRecord]]],
 ) -> str | None:
-    """Why the auxiliary F1 split cannot be made (F1 missing or on other seeds), else ``None``.
+    """Why the auxiliary F1 split cannot be made, else ``None``.
 
-    F1 only feeds the decomposition, so a gap costs the split, not the F2 verdict.
+    F1 only feeds the decomposition, so a gap costs the split, not the F2 verdict. Gaps are:
+    F1 missing, F1 on other seeds, or an F1 Lfull document without ``token_length`` (it cannot
+    be checked against the Lfull cap, see ``_lfull_document_over_cap``). A length that
+    contradicts the cache is not a gap; ``_h5b_decomposition`` refuses it.
     """
     if not all(arms[FusionMethod.F1].values()):
         return "no F1 runs at both input settings"
@@ -1528,6 +1539,16 @@ def _decomposition_obstacle(
     }
     if len(seed_sets) != 1:
         return "B0, F1 and F2 runs must cover the same seeds"
+    for rec in arms[FusionMethod.F1][InputSetting.LFULL]:
+        meta = rec.config.expected_cache_meta
+        if meta is None or meta.max_length_cap is None:
+            continue  # same scope as _lfull_document_over_cap
+        missing = next((p.doc_id for p in rec.predictions if p.token_length is None), None)
+        if missing is not None:
+            return (
+                f"F1 Lfull run {rec.run_id!r}: document {missing!r} has no token_length, so it "
+                f"cannot be checked against Lfull max_length_cap {meta.max_length_cap}"
+            )
     return None
 
 
@@ -1538,8 +1559,9 @@ def _evaluate_h5b(
 ) -> HypothesisJudgment | None:
     """H5b: the longer input (Lfull vs L512) helps F2 more than it helps B0 (IMDB).
 
-    F2 decides; F1 is auxiliary and only feeds ``details["decomposition"]`` (``None`` when F1
-    runs are missing). Judged on the whole evaluation set.
+    F2 decides; F1 is auxiliary and only feeds ``details["decomposition"]`` (``None`` with the
+    reason in ``details["decomposition_skipped"]`` when F1 runs are missing, on other seeds or
+    lack an Lfull ``token_length``). Judged on the whole evaluation set.
     """
     methods = (FusionMethod.B0, FusionMethod.F1, FusionMethod.F2)
     arms = {
