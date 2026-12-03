@@ -192,8 +192,39 @@ def _doc_ids(record: ResultRecord) -> list[str]:
     return ids
 
 
+def _evaluation_set(key: _Cell) -> tuple[str, str, str, str]:
+    """The cell fields that fix the evaluated documents.
+
+    Every fusion method and layer subset of one dataset, data amount, backbone and input setting
+    is evaluated on the same documents (H5b pairs B0 and F2 Lfull document by document).
+    """
+    return key.dataset, key.data_amount, key.backbone_condition, key.input_setting
+
+
+def _outside_reference(
+    key: _Cell, cells: dict[_Cell, list[ResultRecord]], unchecked: frozenset[str]
+) -> ResultRecord | None:
+    """For a cell whose every run is in ``unchecked``: a checked run of its evaluation set.
+
+    Seeds that share the same wrong documents agree with each other, so only a run whose lengths
+    were checked (B0/F2 Lfull for the F1 Lfull runs H5b lists) can show it (PR #41 review).
+    ``None`` when the cell has a checked run of its own, or no such run exists.
+    """
+    if any(r.run_id not in unchecked for r in cells[key]):
+        return None
+    for other_key, other in cells.items():
+        if other_key != key and _evaluation_set(other_key) == _evaluation_set(key):
+            for record in other:
+                if record.run_id not in unchecked:
+                    return record
+    return None
+
+
 def _check_cell(
-    key: _Cell, cell: Sequence[ResultRecord], unchecked: frozenset[str] = frozenset()
+    key: _Cell,
+    cell: Sequence[ResultRecord],
+    unchecked: frozenset[str] = frozenset(),
+    outside_reference: ResultRecord | None = None,
 ) -> None:
     """Refuse what would make a seed mean +- std lie about the cell.
 
@@ -201,11 +232,18 @@ def _check_cell(
     mixed learning rates or broken LR-reuse provenance, or seeds evaluated on different documents.
     A run in ``unchecked`` (``length_unchecked_runs``) must still evaluate the same doc ids, each
     once, but its lengths and buckets are not compared. The reference documents come from a
-    checked run when the cell has one, so an unchecked first seed is compared with the checked
-    seeds rather than with itself (PR #41 review).
+    checked run of the cell, so an unchecked first seed is compared with the checked seeds rather
+    than with itself; when every run is unchecked they come from ``outside_reference``
+    (``_outside_reference``), and without one the cell is refused (PR #41 review).
     """
     checked = [r for r in cell if r.run_id not in unchecked]
-    docs_reference = checked[0] if checked else cell[0]
+    docs_reference = checked[0] if checked else outside_reference
+    if docs_reference is None:
+        raise ValueError(
+            f"cell {key}: the lengths of every run {[r.run_id for r in cell]} were left "
+            "unchecked and no run with checked lengths evaluates the same documents "
+            f"({_evaluation_set(key)}), so their doc ids cannot be checked"
+        )
     reference_docs = _documents(docs_reference) if checked else None
     reference_ids = _doc_ids(docs_reference)
     reference = cell[0]
@@ -232,8 +270,8 @@ def _check_cell(
             same = _documents(record) == reference_docs
         if not same:
             raise ValueError(
-                f"runs {docs_reference.run_id!r} and {record.run_id!r} of cell {key}: seeds must "
-                "be evaluated on the same documents (doc ids, token lengths and buckets)"
+                f"runs {docs_reference.run_id!r} and {record.run_id!r} (cell {key}) must be "
+                "evaluated on the same documents (doc ids, token lengths and buckets)"
             )
     _check_learning_rate(key, cell)
 
@@ -246,7 +284,7 @@ def _cells(
     for record in main_records:
         cells[_cell_key(record)].append(record)
     for key, cell in cells.items():
-        _check_cell(key, cell, unchecked)
+        _check_cell(key, cell, unchecked, _outside_reference(key, cells, unchecked))
     return cells
 
 

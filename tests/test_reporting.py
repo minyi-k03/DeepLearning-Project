@@ -523,19 +523,72 @@ def test_a_run_left_unchecked_that_evaluates_one_document_twice_is_refused(
     Every seed of the cell is unchecked and repeats the same id, so comparing the seeds with
     each other alone would let both through.
     """
-    records = []
+    unchecked = []
     for seed in (0, 1):
         record = without_one_length(
             make_imdb_record(FusionMethod.F1, seed, set(), input_setting=InputSetting.LFULL)
         )
         record.predictions[1] = replace(record.predictions[1], doc_id="imdb-000")
-        records.append(record)
+        unchecked.append(record)
+    records = [
+        make_imdb_record(FusionMethod.B0, 0, set(), input_setting=InputSetting.LFULL),
+        *unchecked,
+    ]
 
     with pytest.raises(ValueError, match="evaluates doc 'imdb-000' twice"):
         generate_report_artifacts(
-            records, h5b_left_unchecked(*(r.run_id for r in records)), tmp_path
+            records, h5b_left_unchecked(*(r.run_id for r in unchecked)), tmp_path
         )
     assert not tmp_path.joinpath("summary_table.csv").exists()
+
+
+def test_a_cell_whose_every_run_is_left_unchecked_is_compared_with_a_checked_run(
+    tmp_path: Path,
+) -> None:
+    """PR #41 review: seeds that share the same wrong documents agree with each other.
+
+    A checked run of the same evaluation set (dataset, data amount, backbone and input setting),
+    here B0 Lfull, gives the documents the unchecked seeds must have evaluated.
+    """
+    unchecked = [
+        renamed(
+            without_one_length(
+                make_imdb_record(FusionMethod.F1, seed, set(), input_setting=InputSetting.LFULL)
+            ),
+            "other",
+        )
+        for seed in (0, 1)
+    ]
+    records = [
+        make_imdb_record(FusionMethod.B0, 0, set(), input_setting=InputSetting.LFULL),
+        *unchecked,
+    ]
+
+    with pytest.raises(ValueError, match="same documents"):
+        generate_report_artifacts(
+            records, h5b_left_unchecked(*(r.run_id for r in unchecked)), tmp_path
+        )
+
+
+def test_a_cell_left_unchecked_with_no_checked_run_to_compare_with_is_refused(
+    tmp_path: Path,
+) -> None:
+    """No checked run of the same evaluation set: the doc ids cannot be checked, so refuse.
+
+    The B0 run here is L512, another evaluation set, so it does not count.
+    """
+    unchecked = [
+        without_one_length(
+            make_imdb_record(FusionMethod.F1, seed, set(), input_setting=InputSetting.LFULL)
+        )
+        for seed in (0, 1)
+    ]
+    records = [make_imdb_record(FusionMethod.B0, 0, set()), *unchecked]
+
+    with pytest.raises(ValueError, match="no run with checked lengths"):
+        generate_report_artifacts(
+            records, h5b_left_unchecked(*(r.run_id for r in unchecked)), tmp_path
+        )
 
 
 def test_a_broken_length_in_a_run_h5b_did_not_list_is_still_refused(tmp_path: Path) -> None:

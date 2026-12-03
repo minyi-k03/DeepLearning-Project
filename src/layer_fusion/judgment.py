@@ -702,12 +702,13 @@ def _length_bucket_analysis(
 
     The runs in ``unchecked`` (``length_unchecked_runs``) have untrusted lengths and are left
     out of both, as the report leaves them out of its length-bucket table (PR #41 review): a
-    cell's ``n_seeds`` drops, and a <=512 check whose Lfull seed is gone is ``unavailable``.
-    They are listed under ``length_unchecked_runs`` when there are any.
+    cell's ``n_seeds`` drops, or the cell is gone when every seed is left out. A <=512 check
+    with a run left out is ``unavailable``, naming the runs and why, rather than missing. They
+    are listed under ``length_unchecked_runs`` when there are any.
     """
-    main_records = [rec for rec in main_records if rec.run_id not in unchecked]
+    kept = [rec for rec in main_records if rec.run_id not in unchecked]
     cells: dict[str, list[ResultRecord]] = {}
-    for rec in main_records:
+    for rec in kept:
         if any(p.length_bucket is not None for p in rec.predictions):
             cells.setdefault(_cell_label(rec.config), []).append(rec)
     if not cells:
@@ -723,9 +724,20 @@ def _length_bucket_analysis(
     for method, subset in sorted(methods, key=lambda m: (m[0].value, m[1].value)):
         l512 = _imdb_records(main_records, method, InputSetting.L512, subset)
         lfull = _imdb_records(main_records, method, InputSetting.LFULL, subset)
-        if l512 and lfull:
-            key = method.value if subset is LayerSubset.ALL else f"{method.value}/{subset.value}"
-            checks[key] = _le512_check(f"imdb {key}", l512, lfull)
+        if not (l512 and lfull):
+            continue
+        key = method.value if subset is LayerSubset.ALL else f"{method.value}/{subset.value}"
+        left_out = sorted(rec.run_id for rec in [*l512, *lfull] if rec.run_id in unchecked)
+        checks[key] = (
+            {
+                "unavailable": (
+                    f"runs {left_out} are left out of the length analysis: their document "
+                    "lengths are unchecked (length_unchecked_runs)"
+                )
+            }
+            if left_out
+            else _le512_check(f"imdb {key}", l512, lfull)
+        )
     analysis: dict[str, Any] = {
         "buckets": {
             label: _bucket_rows(label, cell, rules.min_bucket_samples)

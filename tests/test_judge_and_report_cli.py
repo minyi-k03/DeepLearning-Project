@@ -446,7 +446,7 @@ def test_the_judgment_and_the_report_leave_out_the_same_unchecked_seed_per_lengt
 
     analysis = report.length_bucket_analysis
     assert analysis["length_unchecked_runs"] == [run_id]
-    assert "do not pair up" in analysis["le512_check"]["F1"]["unavailable"]
+    assert run_id in analysis["le512_check"]["F1"]["unavailable"]
     assert analysis["le512_check"]["F2"]["same_documents"] is True
     judged = {
         (label, bucket): (row["n_docs"], row["n_seeds"])
@@ -472,3 +472,91 @@ def test_the_judgment_and_the_report_leave_out_the_same_unchecked_seed_per_lengt
     assert judged == exported
     f1_lfull = {k: v for k, v in judged.items() if k[0] == "imdb/full/frozen/Lfull/F1/all"}
     assert f1_lfull and {n_seeds for _, n_seeds in f1_lfull.values()} == {2}
+
+
+def _change_every_f1_lfull_run(
+    records: list[ResultRecord], change: Callable[[list[PredictionRecord]], list[PredictionRecord]]
+) -> tuple[list[ResultRecord], list[str]]:
+    """Apply ``change`` to every F1 Lfull seed; returns the records and the changed run ids."""
+    changed: list[ResultRecord] = []
+    run_ids: list[str] = []
+    for record in records:
+        if (
+            record.config.fusion_method is FusionMethod.F1
+            and record.config.input_setting is InputSetting.LFULL
+        ):
+            record = replace(record, predictions=change(list(record.predictions)))
+            run_ids.append(record.run_id)
+        changed.append(record)
+    return changed, run_ids
+
+
+@pytest.mark.parametrize(
+    ("new_id", "reason"),
+    [(None, r"evaluates doc 'imdb-\d+' twice"), ("imdb-renamed", "same documents")],
+    ids=["duplicate-id", "renamed-id"],
+)
+def test_f1_lfull_seeds_all_left_unchecked_must_evaluate_the_documents_of_b0_and_f2(
+    new_id: str | None, reason: str, tmp_path: Path
+) -> None:
+    """PR #41 review: with every F1 Lfull seed unchecked, the seeds agree with each other.
+
+    Each seed loses one long length and gives another long document the same new id, so only
+    a checked run of the same evaluation set (B0/F2 Lfull) can show the documents are wrong.
+    Before, the summary table counted the three seeds as they were.
+    """
+
+    def change(preds: list[PredictionRecord]) -> list[PredictionRecord]:
+        first, second = [p for p in preds if (p.token_length or 0) > 512][:2]
+        doc_id = first.doc_id if new_id is None else new_id
+        return [
+            replace(p, token_length=None)
+            if p is first
+            else replace(p, doc_id=doc_id)
+            if p is second
+            else p
+            for p in preds
+        ]
+
+    broken, _ = _change_every_f1_lfull_run(_h5b_records(), change)
+    out = tmp_path / "report"
+
+    with pytest.raises(SystemExit, match=reason):
+        cli.main(_args(_save_all(broken, tmp_path / "runs"), out))
+    assert not out.exists()
+
+
+def test_the_le512_check_names_why_f1_is_unavailable_when_every_f1_lfull_seed_is_left_out(
+    tmp_path: Path,
+) -> None:
+    """PR #41 review: the F1 entry of the <=512 check said nothing, it was just gone.
+
+    The doc ids are intact, so the report is written: F1 Lfull keeps its error rate in the
+    summary (3 seeds), has no length-bucket rows, and its <=512 check is ``unavailable`` with
+    the runs and the reason. B0 and F2 are checked as before.
+    """
+
+    def change(preds: list[PredictionRecord]) -> list[PredictionRecord]:
+        doc = next(p for p in preds if p.token_length > 512)
+        return [replace(p, token_length=None) if p is doc else p for p in preds]
+
+    broken, run_ids = _change_every_f1_lfull_run(_h5b_records(), change)
+    out = tmp_path / "report"
+
+    report = judge_hypotheses(broken, load_decision_rules(str(RULES)))
+    cli.main(_args(_save_all(broken, tmp_path / "runs"), out))
+
+    checks = report.length_bucket_analysis["le512_check"]
+    assert sorted(checks) == ["B0", "F1", "F2"]
+    reason = checks["F1"]["unavailable"]
+    assert "unchecked" in reason and all(run_id in reason for run_id in run_ids)
+    assert checks["B0"]["same_documents"] is True and checks["F2"]["same_documents"] is True
+    assert report.length_bucket_analysis["length_unchecked_runs"] == sorted(run_ids)
+
+    def is_f1_lfull(row: dict[str, str]) -> bool:
+        return row["fusion_method"] == "F1" and row["input_setting"] == "Lfull"
+
+    summary = [r for r in _rows(out / "summary_table.csv") if is_f1_lfull(r)]
+    assert [r["n_seeds"] for r in summary] == ["3"]
+    assert not [r for r in _rows(out / "length_bucket_table.csv") if is_f1_lfull(r)]
+    assert "imdb/full/frozen/Lfull/F1/all" not in report.length_bucket_analysis["buckets"]
