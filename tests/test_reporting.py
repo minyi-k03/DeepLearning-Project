@@ -31,6 +31,7 @@ from layer_fusion.contracts import (
     TrackKind,
     Verdict,
 )
+from layer_fusion.judgment import F1_LFULL_LENGTH_GAPS
 from layer_fusion.reporting import generate_report_artifacts, generate_summary_table
 
 
@@ -447,6 +448,200 @@ def test_seeds_evaluated_on_different_documents_are_refused(
 
     with pytest.raises(ValueError, match="same documents"):
         generate_report_artifacts(records, JudgmentReport(judgments={}), tmp_path)
+
+
+def h5b_left_unchecked(*run_ids: str) -> JudgmentReport:
+    """A judgment whose H5b split skipped these F1 Lfull runs for their lengths (PR #41)."""
+    h5b = HypothesisJudgment(
+        "H5b",
+        "confirmatory",
+        Verdict.SUPPORTED,
+        details={F1_LFULL_LENGTH_GAPS: {run_id: "has no token_length" for run_id in run_ids}},
+    )
+    return JudgmentReport(judgments={"H5b": h5b})
+
+
+def without_one_length(record: ResultRecord) -> ResultRecord:
+    """The last document loses its token_length; its bucket is kept."""
+    record.predictions[-1] = replace(record.predictions[-1], token_length=None)
+    return record
+
+
+@pytest.mark.parametrize(
+    "seed_1",
+    [
+        pytest.param(
+            lambda: make_imdb_record(FusionMethod.F1, 1, set(), docs=IMDB_DOCS[:-1]),
+            id="one-document-fewer",
+        ),
+        pytest.param(
+            lambda: renamed(make_imdb_record(FusionMethod.F1, 1, set()), "other"),
+            id="same-counts-other-documents",
+        ),
+    ],
+)
+def test_a_run_left_unchecked_by_h5b_must_still_evaluate_the_same_documents(
+    tmp_path: Path, seed_1: Callable[[], ResultRecord]
+) -> None:
+    """Only the lengths of a listed run are skipped; its doc ids are still compared."""
+    unchecked = without_one_length(seed_1())
+    unchecked.config = replace(unchecked.config, input_setting=InputSetting.LFULL)
+    records = [
+        make_imdb_record(FusionMethod.F1, 0, set(), input_setting=InputSetting.LFULL),
+        unchecked,
+    ]
+
+    with pytest.raises(ValueError, match="same documents"):
+        generate_report_artifacts(records, h5b_left_unchecked(records[1].run_id), tmp_path)
+
+
+def test_a_first_seed_left_unchecked_is_compared_with_the_checked_seeds(tmp_path: Path) -> None:
+    """PR #41 review: an unchecked seed 0 must not be the reference of its own doc ids.
+
+    The ids come from a seed whose lengths were checked, so seed 0's other documents are seen.
+    """
+    unchecked = renamed(
+        without_one_length(
+            make_imdb_record(FusionMethod.F1, 0, set(), input_setting=InputSetting.LFULL)
+        ),
+        "other",
+    )
+    records = [
+        unchecked,
+        make_imdb_record(FusionMethod.F1, 1, set(), input_setting=InputSetting.LFULL),
+    ]
+
+    with pytest.raises(ValueError, match="same documents"):
+        generate_report_artifacts(records, h5b_left_unchecked(unchecked.run_id), tmp_path)
+
+
+def test_a_run_left_unchecked_that_evaluates_one_document_twice_is_refused(
+    tmp_path: Path,
+) -> None:
+    """PR #41 review: skipping the lengths never skips the repeated-doc_id check.
+
+    Every seed of the cell is unchecked and repeats the same id, so comparing the seeds with
+    each other alone would let both through.
+    """
+    unchecked = []
+    for seed in (0, 1):
+        record = without_one_length(
+            make_imdb_record(FusionMethod.F1, seed, set(), input_setting=InputSetting.LFULL)
+        )
+        record.predictions[1] = replace(record.predictions[1], doc_id="imdb-000")
+        unchecked.append(record)
+    records = [
+        make_imdb_record(FusionMethod.B0, 0, set(), input_setting=InputSetting.LFULL),
+        *unchecked,
+    ]
+
+    with pytest.raises(ValueError, match="evaluates doc 'imdb-000' twice"):
+        generate_report_artifacts(
+            records, h5b_left_unchecked(*(r.run_id for r in unchecked)), tmp_path
+        )
+    assert not tmp_path.joinpath("summary_table.csv").exists()
+
+
+def test_a_cell_whose_every_run_is_left_unchecked_is_compared_with_a_checked_run(
+    tmp_path: Path,
+) -> None:
+    """PR #41 review: seeds that share the same wrong documents agree with each other.
+
+    A checked run of the same evaluation set (dataset, data amount, backbone and input setting),
+    here B0 Lfull, gives the documents the unchecked seeds must have evaluated.
+    """
+    unchecked = [
+        renamed(
+            without_one_length(
+                make_imdb_record(FusionMethod.F1, seed, set(), input_setting=InputSetting.LFULL)
+            ),
+            "other",
+        )
+        for seed in (0, 1)
+    ]
+    records = [
+        make_imdb_record(FusionMethod.B0, 0, set(), input_setting=InputSetting.LFULL),
+        *unchecked,
+    ]
+
+    with pytest.raises(ValueError, match="same documents"):
+        generate_report_artifacts(
+            records, h5b_left_unchecked(*(r.run_id for r in unchecked)), tmp_path
+        )
+
+
+def test_a_cell_left_unchecked_with_no_checked_run_to_compare_with_is_refused(
+    tmp_path: Path,
+) -> None:
+    """No checked run of the same evaluation set: the doc ids cannot be checked, so refuse.
+
+    The B0 run here is L512, another evaluation set, so it does not count.
+    """
+    unchecked = [
+        without_one_length(
+            make_imdb_record(FusionMethod.F1, seed, set(), input_setting=InputSetting.LFULL)
+        )
+        for seed in (0, 1)
+    ]
+    records = [make_imdb_record(FusionMethod.B0, 0, set()), *unchecked]
+
+    with pytest.raises(ValueError, match="no run with checked lengths"):
+        generate_report_artifacts(
+            records, h5b_left_unchecked(*(r.run_id for r in unchecked)), tmp_path
+        )
+
+
+def _without_predictions(record: ResultRecord) -> ResultRecord:
+    record.predictions = []
+    return record
+
+
+@pytest.mark.parametrize(
+    "checked",
+    [
+        pytest.param(
+            lambda: make_imdb_record(FusionMethod.F4, 0, set(), input_setting=InputSetting.LFULL),
+            id="only-f4",
+        ),
+        pytest.param(
+            lambda: _without_predictions(
+                make_imdb_record(FusionMethod.B0, 0, set(), input_setting=InputSetting.LFULL)
+            ),
+            id="b0-without-predictions",
+        ),
+    ],
+)
+def test_a_cell_left_unchecked_is_compared_only_with_a_b0_or_f2_run_with_predictions(
+    tmp_path: Path, checked: Callable[[], ResultRecord]
+) -> None:
+    """PR #41 review: SPEC names B0/F2 Lfull, with predictions, as the reference doc ids.
+
+    Another method, or a B0 run that saved no predictions, does not count, so with nothing else
+    the doc ids cannot be checked and the cell is refused.
+    """
+    unchecked = [
+        without_one_length(
+            make_imdb_record(FusionMethod.F1, seed, set(), input_setting=InputSetting.LFULL)
+        )
+        for seed in (0, 1)
+    ]
+    records = [checked(), *unchecked]
+
+    with pytest.raises(ValueError, match="no run with checked lengths"):
+        generate_report_artifacts(
+            records, h5b_left_unchecked(*(r.run_id for r in unchecked)), tmp_path
+        )
+
+
+def test_a_broken_length_in_a_run_h5b_did_not_list_is_still_refused(tmp_path: Path) -> None:
+    """Listing one run never relaxes another: its length/bucket mismatch is refused as before."""
+    listed = make_imdb_record(FusionMethod.F1, 0, set(), input_setting=InputSetting.LFULL)
+    other = without_one_length(
+        make_imdb_record(FusionMethod.B0, 0, set(), input_setting=InputSetting.LFULL)
+    )
+
+    with pytest.raises(ValueError, match="does not match length bucket"):
+        generate_report_artifacts([listed, other], h5b_left_unchecked(listed.run_id), tmp_path)
 
 
 def test_mnli_seeds_evaluated_on_different_documents_are_refused() -> None:

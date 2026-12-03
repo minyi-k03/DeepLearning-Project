@@ -8,7 +8,7 @@ from __future__ import annotations
 import itertools
 import math
 import statistics
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from typing import Any
 
@@ -281,7 +281,9 @@ def judge_hypotheses(
     return JudgmentReport(
         judgments=judgments,
         layer_weight_analysis=layer_weight_analysis,
-        length_bucket_analysis=_length_bucket_analysis(main_records, rules),
+        length_bucket_analysis=_length_bucket_analysis(
+            main_records, rules, length_unchecked_runs(judgments)
+        ),
     )
 
 
@@ -692,36 +694,62 @@ def _le512_check(
 
 
 def _length_bucket_analysis(
-    main_records: Sequence[ResultRecord], rules: DecisionRules
+    main_records: Sequence[ResultRecord],
+    rules: DecisionRules,
+    unchecked: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
-    """Per cell error rates by length bucket, plus the L512 = Lfull check on short documents."""
+    """Per cell error rates by length bucket, plus the L512 = Lfull check on short documents.
+
+    The runs in ``unchecked`` (``length_unchecked_runs``) have untrusted lengths and are left
+    out of both, as the report leaves them out of its length-bucket table (PR #41 review): a
+    cell's ``n_seeds`` drops, or the cell is gone when every seed is left out. A <=512 check
+    with a run left out is ``unavailable``, naming the runs and why, rather than missing, also
+    when the method has no runs at the other input setting (SPEC, PR #41). They
+    are listed under ``length_unchecked_runs`` when there are any.
+    """
+    kept = [rec for rec in main_records if rec.run_id not in unchecked]
     cells: dict[str, list[ResultRecord]] = {}
-    for rec in main_records:
+    for rec in kept:
         if any(p.length_bucket is not None for p in rec.predictions):
             cells.setdefault(_cell_label(rec.config), []).append(rec)
     if not cells:
         return {}
 
     checks: dict[str, Any] = {}
+    # The methods of the bucketed IMDB cells, plus those of left-out runs: a method whose every
+    # IMDB run is left out still gets its entry (PR #41 review).
     methods = {
         (rec.config.fusion_method, rec.config.layer_subset)
-        for cell in cells.values()
-        for rec in cell
+        for rec in main_records
         if rec.config.dataset is DatasetName.IMDB
+        and (rec.run_id in unchecked or any(p.length_bucket is not None for p in rec.predictions))
     }
     for method, subset in sorted(methods, key=lambda m: (m[0].value, m[1].value)):
         l512 = _imdb_records(main_records, method, InputSetting.L512, subset)
         lfull = _imdb_records(main_records, method, InputSetting.LFULL, subset)
-        if l512 and lfull:
-            key = method.value if subset is LayerSubset.ALL else f"{method.value}/{subset.value}"
+        key = method.value if subset is LayerSubset.ALL else f"{method.value}/{subset.value}"
+        left_out = sorted(rec.run_id for rec in [*l512, *lfull] if rec.run_id in unchecked)
+        # Checked before the pairing: a left-out run is named even when the method has no runs
+        # at the other input setting, where the check would otherwise be silently skipped.
+        if left_out:
+            checks[key] = {
+                "unavailable": (
+                    f"runs {left_out} are left out of the length analysis: their document "
+                    "lengths are unchecked (length_unchecked_runs)"
+                )
+            }
+        elif l512 and lfull:
             checks[key] = _le512_check(f"imdb {key}", l512, lfull)
-    return {
+    analysis: dict[str, Any] = {
         "buckets": {
             label: _bucket_rows(label, cell, rules.min_bucket_samples)
             for label, cell in cells.items()
         },
         "le512_check": checks,
     }
+    if unchecked:
+        analysis["length_unchecked_runs"] = sorted(unchecked)
+    return analysis
 
 
 def select_main_records(records: Sequence[ResultRecord]) -> list[ResultRecord]:
@@ -874,11 +902,20 @@ def _lfull_document_over_cap(meta: CacheMetadata, rec: ResultRecord) -> str | No
     whose prediction has ``token_length`` above ``max_length_cap`` cannot have come from that
     cache. Only Lfull is checked: for L128 / L512 ``token_length`` is the length *before*
     truncation, so documents longer than the cap are expected there.
+
+    A document without ``token_length`` cannot be checked, and the <=512 check
+    (``_short_documents``) asks for lengths of short documents only, so a long document with
+    no length would pass unchecked (issue #40). Every Lfull document must carry its length.
     """
     if rec.config.input_setting is not InputSetting.LFULL or meta.max_length_cap is None:
         return None
     for pred in rec.predictions:
-        if pred.token_length is not None and pred.token_length > meta.max_length_cap:
+        if pred.token_length is None:
+            return (
+                f"document {pred.doc_id!r} has no token_length, so it cannot be checked "
+                f"against Lfull max_length_cap {meta.max_length_cap}"
+            )
+        if pred.token_length > meta.max_length_cap:
             return (
                 f"document {pred.doc_id!r} has {pred.token_length} tokens > Lfull "
                 f"max_length_cap {meta.max_length_cap}, but Lfull is never truncated"
@@ -1477,6 +1514,15 @@ def _h5b_decomposition(
     b0, f1, f2 = arms[FusionMethod.B0], arms[FusionMethod.F1], arms[FusionMethod.F2]
     for setting in _LONG_INPUT_SETTINGS:
         _require_one_cell(hypothesis_id, [*b0[setting], *f1[setting], *f2[setting]])
+    # The check above keeps the input setting fixed, so the cache/length checks that follow the
+    # input setting never ran on F1 (B0 and F2 get them in _evaluate_h5b). Run them across both
+    # settings, as for B0/F2. _evaluate_h5b skips the split before an F1 Lfull length gap gets
+    # here (_f1_lfull_length_gaps), so this only guards a caller that did not.
+    _require_one_cell(
+        hypothesis_id,
+        [*f1[InputSetting.L512], *f1[InputSetting.LFULL]],
+        _LENGTH_COMPARISON_FREE_FIELDS,
+    )
     error = {
         (method, setting): _mean_error(arm[setting])
         for method, arm in arms.items()
@@ -1503,12 +1549,47 @@ def _h5b_decomposition(
     }
 
 
+# ``details`` key of the H5b judgment: run id -> reason for every F1 Lfull run whose document
+# lengths fail the Lfull cap check (``_lfull_document_over_cap``). Those runs fed nothing, and
+# the report keeps them out of its document-level tables (reporting.py).
+F1_LFULL_LENGTH_GAPS = "f1_lfull_length_gaps"
+
+
+def length_unchecked_runs(judgments: Mapping[str, HypothesisJudgment]) -> frozenset[str]:
+    """Runs whose per-document lengths cannot be trusted: the F1 Lfull runs H5b listed.
+
+    Their eval error rate still counts, but every length-based analysis leaves them out: the
+    judgment's ``length_bucket_analysis`` and the report's length-bucket and view-ratio tables
+    use this one rule, so they count the same seeds (PR #41 review). Empty without H5b.
+    """
+    h5b = judgments.get("H5b")
+    return frozenset() if h5b is None else frozenset(h5b.details.get(F1_LFULL_LENGTH_GAPS, {}))
+
+
+def _f1_lfull_length_gaps(
+    arms: dict[FusionMethod, dict[InputSetting, list[ResultRecord]]],
+) -> dict[str, str]:
+    """Run id -> reason for every F1 Lfull run with a document missing ``token_length`` or over
+    the Lfull cap (the same check B0/F2 must pass, ``_lfull_document_over_cap``)."""
+    gaps: dict[str, str] = {}
+    for rec in arms[FusionMethod.F1][InputSetting.LFULL]:
+        meta = rec.config.expected_cache_meta
+        reason = None if meta is None else _lfull_document_over_cap(meta, rec)
+        if reason is not None:
+            gaps[rec.run_id] = reason
+    return gaps
+
+
 def _decomposition_obstacle(
     arms: dict[FusionMethod, dict[InputSetting, list[ResultRecord]]],
+    length_gaps: dict[str, str],
 ) -> str | None:
-    """Why the auxiliary F1 split cannot be made (F1 missing or on other seeds), else ``None``.
+    """Why the auxiliary F1 split cannot be made, else ``None``.
 
-    F1 only feeds the decomposition, so a gap costs the split, not the F2 verdict.
+    F1 only feeds the decomposition, so a gap costs the split, not the F2 verdict (PR #41
+    review). Gaps are: F1 missing, F1 on other seeds, or an F1 Lfull run in ``length_gaps``
+    (a document without ``token_length`` or longer than the Lfull cap). B0 and F2 decide H5b,
+    so their lengths are still refused (``_evaluate_h5b``).
     """
     if not all(arms[FusionMethod.F1].values()):
         return "no F1 runs at both input settings"
@@ -1519,6 +1600,10 @@ def _decomposition_obstacle(
     }
     if len(seed_sets) != 1:
         return "B0, F1 and F2 runs must cover the same seeds"
+    if length_gaps:
+        return "; ".join(
+            f"F1 Lfull run {run_id!r}: {reason}" for run_id, reason in length_gaps.items()
+        )
     return None
 
 
@@ -1529,8 +1614,11 @@ def _evaluate_h5b(
 ) -> HypothesisJudgment | None:
     """H5b: the longer input (Lfull vs L512) helps F2 more than it helps B0 (IMDB).
 
-    F2 decides; F1 is auxiliary and only feeds ``details["decomposition"]`` (``None`` when F1
-    runs are missing). Judged on the whole evaluation set.
+    F2 decides; F1 is auxiliary and only feeds ``details["decomposition"]`` (``None`` with the
+    reason in ``details["decomposition_skipped"]`` when F1 runs are missing, on other seeds or
+    hold an Lfull document without ``token_length`` or over the cap). The F1 Lfull runs whose
+    lengths failed are listed in ``details[F1_LFULL_LENGTH_GAPS]`` (empty when none did).
+    Judged on the whole evaluation set.
     """
     methods = (FusionMethod.B0, FusionMethod.F1, FusionMethod.F2)
     arms = {
@@ -1552,7 +1640,9 @@ def _evaluate_h5b(
         rules,
         ("F2", "B0"),
     )
-    skipped = _decomposition_obstacle(arms)
+    length_gaps = _f1_lfull_length_gaps(arms)
+    judgment.details[F1_LFULL_LENGTH_GAPS] = length_gaps
+    skipped = _decomposition_obstacle(arms, length_gaps)
     judgment.details["decomposition"] = (
         _h5b_decomposition("H5b", arms) if skipped is None else None
     )

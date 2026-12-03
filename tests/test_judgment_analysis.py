@@ -20,6 +20,7 @@ from layer_fusion.contracts import (
     DecisionRules,
     FusionMethod,
     InputSetting,
+    JudgmentReport,
     LayerSubset,
     PredictionRecord,
     ResultRecord,
@@ -28,6 +29,7 @@ from layer_fusion.contracts import (
 )
 from layer_fusion.inputs import assign_length_bucket
 from layer_fusion.judgment import (
+    F1_LFULL_LENGTH_GAPS,
     compute_center_of_gravity,
     compute_global_layer_weight_ratio,
     judge_hypotheses,
@@ -436,6 +438,22 @@ def with_setting_cache_fields(
 _NOT_ITS_SETTING = "one experiment cell.*does not match its input setting"
 
 
+def judge_only(records: Sequence[ResultRecord], hypothesis: str) -> JudgmentReport:
+    """Judge ``hypothesis`` alone, so another hypothesis cannot raise the expected error for it.
+
+    H5b records carry F2 at L512 and Lfull, which is exactly what H5a judges, so with every
+    hypothesis enabled an H5b test could pass on an error H5a raised.
+    """
+    rules = make_rules()
+    only = {hypothesis: rules.extra["hypotheses"][hypothesis]}
+    return judge_hypotheses(records, replace(rules, extra={**rules.extra, "hypotheses": only}))
+
+
+def raised_by(hypothesis: str, pattern: str) -> str:
+    """``pytest.raises`` pattern for an error that ``hypothesis`` itself raised."""
+    return f"^{hypothesis}: .*" + pattern
+
+
 @pytest.mark.parametrize("hypothesis", ["H5a", "H5b"])
 def test_l512_runs_that_all_carry_the_l128_cap_and_rule_are_refused(hypothesis: str) -> None:
     """L512 label, but every run was cached with the L128 cap and head 32 + tail 94 rule."""
@@ -451,8 +469,8 @@ def test_l512_runs_that_all_carry_the_l128_cap_and_rule_are_refused(hypothesis: 
         truncation_rule="head_32_tail_94",
     )
 
-    with pytest.raises(ValueError, match=_NOT_ITS_SETTING):
-        judge_hypotheses(records, make_rules())
+    with pytest.raises(ValueError, match=raised_by(hypothesis, _NOT_ITS_SETTING)):
+        judge_only(records, hypothesis)
 
 
 @pytest.mark.parametrize(
@@ -496,8 +514,8 @@ def test_lfull_runs_must_stay_uncut_and_uncapped_below_l512(
         with_input_cache_meta(base), InputSetting.LFULL, **fields
     )
 
-    with pytest.raises(ValueError, match=_NOT_ITS_SETTING):
-        judge_hypotheses(records, make_rules())
+    with pytest.raises(ValueError, match=raised_by(hypothesis, _NOT_ITS_SETTING)):
+        judge_only(records, hypothesis)
 
 
 @pytest.mark.parametrize("hypothesis", ["H5a", "H5b"])
@@ -512,8 +530,9 @@ def test_lfull_runs_without_a_cap_are_refused(hypothesis: str) -> None:
         with_input_cache_meta(base), InputSetting.LFULL, max_length_cap=None
     )
 
-    with pytest.raises(ValueError, match=_NOT_ITS_SETTING + ".*requires lfull_max_length_cap"):
-        judge_hypotheses(records, make_rules())
+    missing_cap = _NOT_ITS_SETTING + ".*requires lfull_max_length_cap"
+    with pytest.raises(ValueError, match=raised_by(hypothesis, missing_cap)):
+        judge_only(records, hypothesis)
 
 
 @pytest.mark.parametrize("hypothesis", ["H5a", "H5b"])
@@ -532,8 +551,8 @@ def test_lfull_runs_holding_a_document_longer_than_the_cap_are_refused(hypothesi
     )
 
     over_cap = _NOT_ITS_SETTING + r".*\d+ tokens > Lfull max_length_cap 513"
-    with pytest.raises(ValueError, match=over_cap):
-        judge_hypotheses(records, make_rules())
+    with pytest.raises(ValueError, match=raised_by(hypothesis, over_cap)):
+        judge_only(records, hypothesis)
 
 
 def test_l512_token_lengths_above_its_cap_are_not_refused() -> None:
@@ -545,6 +564,152 @@ def test_l512_token_lengths_above_its_cap_are_not_refused() -> None:
     assert max(p.token_length or 0 for p in l512.predictions) > 512
 
     assert judge_hypotheses(records, make_rules()).judgments["H5a"].verdict == Verdict.SUPPORTED
+
+
+def without_long_document_lengths(records: Sequence[ResultRecord]) -> list[ResultRecord]:
+    """Lfull records whose documents over 512 tokens lost ``token_length`` (bucket kept)."""
+    return [
+        replace(
+            r,
+            predictions=[
+                replace(p, token_length=None)
+                if p.token_length is not None and p.token_length > 512
+                else p
+                for p in r.predictions
+            ],
+        )
+        if r.config.input_setting is InputSetting.LFULL
+        else r
+        for r in records
+    ]
+
+
+@pytest.mark.parametrize("hypothesis", ["H5a", "H5b"])
+def test_lfull_documents_without_a_token_length_cannot_skip_the_cap_check(
+    hypothesis: str,
+) -> None:
+    """Issue #40: cap 513 + 1,500-token documents with no token_length must still be refused.
+
+    The <=512 check needs lengths only for short documents, so without this the long ones
+    would pass the Lfull cap check unchecked even though their bucket says > 1024.
+    """
+    base = (
+        h5a_records(lambda s: set(range(100, 160 + s)), lambda s: set(range(100, 140 + s)))
+        if hypothesis == "H5a"
+        else supported_h5b_records()
+    )
+    capped = with_setting_cache_fields(
+        with_input_cache_meta(base), InputSetting.LFULL, max_length_cap=513
+    )
+    records = without_long_document_lengths(capped)
+
+    no_length = _NOT_ITS_SETTING + ".*has no token_length"
+    with pytest.raises(ValueError, match=raised_by(hypothesis, no_length)):
+        judge_only(records, hypothesis)
+
+
+def test_lfull_documents_without_a_token_length_are_refused_even_under_a_valid_cap() -> None:
+    """With the real 4,096 cap the length is still unknown, so the cap check cannot be done."""
+    records = without_long_document_lengths(
+        with_input_cache_meta(
+            h5a_records(lambda s: set(range(100, 160 + s)), lambda s: set(range(100, 140 + s)))
+        )
+    )
+
+    no_length = _NOT_ITS_SETTING + ".*has no token_length"
+    with pytest.raises(ValueError, match=raised_by("H5a", no_length)):
+        judge_only(records, "H5a")
+
+
+def with_one_f1_lfull_document(
+    records: Sequence[ResultRecord], token_length: int | None
+) -> tuple[list[ResultRecord], str, str]:
+    """Change the length of one long document in one F1 Lfull run; every other record is intact.
+
+    Returns the records, the run id and the document id that were changed.
+    """
+    target = next(
+        r
+        for r in records
+        if r.config.fusion_method is FusionMethod.F1
+        and r.config.input_setting is InputSetting.LFULL
+    )
+    doc = next(p for p in target.predictions if p.token_length is not None and p.token_length > 512)
+    changed = replace(
+        target,
+        predictions=[
+            replace(p, token_length=token_length) if p is doc else p for p in target.predictions
+        ],
+    )
+    return [changed if r is target else r for r in records], target.run_id, doc.doc_id
+
+
+def test_h5b_skips_the_decomposition_when_one_f1_lfull_document_has_no_token_length() -> None:
+    """PR #41 review: F1 only feeds the split, so a missing length costs the split, not H5b.
+
+    The cache metadata is the real one (Lfull cap 4,096). F1 is compared only inside one input
+    setting, so without this the Lfull length check never reached F1 and the split was made.
+    The whole judgment (every hypothesis, as the CLI runs it) must still go through.
+    """
+    records, run_id, doc_id = with_one_f1_lfull_document(
+        with_input_cache_meta(supported_h5b_records()), token_length=None
+    )
+
+    h5b = judge_hypotheses(records, make_rules()).judgments["H5b"]
+
+    assert h5b.verdict == Verdict.SUPPORTED
+    assert h5b.details["decomposition"] is None
+    skipped = h5b.details["decomposition_skipped"]
+    assert "has no token_length" in skipped
+    assert run_id in skipped
+    assert doc_id in skipped
+
+
+def test_h5b_skips_the_decomposition_when_one_f1_lfull_document_is_longer_than_the_cap() -> None:
+    """PR #41 review: an F1 length over the cap also costs only the auxiliary split.
+
+    F2 and B0 decide H5b, so the verdict stands; the split and the reason name the run and the
+    document. (A B0/F2 length over the cap is still refused, see
+    ``test_lfull_runs_holding_a_document_longer_than_the_cap_are_refused``.)
+    """
+    records, run_id, doc_id = with_one_f1_lfull_document(
+        with_input_cache_meta(supported_h5b_records()), token_length=5000
+    )
+
+    h5b = judge_hypotheses(records, make_rules()).judgments["H5b"]
+
+    assert h5b.verdict == Verdict.SUPPORTED
+    assert h5b.details["decomposition"] is None
+    skipped = h5b.details["decomposition_skipped"]
+    assert "5000 tokens > Lfull max_length_cap 4096" in skipped
+    assert run_id in skipped
+    assert doc_id in skipped
+
+
+@pytest.mark.parametrize("token_length", [None, 5000])
+def test_h5b_names_every_f1_lfull_run_whose_lengths_were_left_unchecked(
+    token_length: int | None,
+) -> None:
+    """The report keeps exactly these runs out of its document-level tables, so list them."""
+    records, run_id, _ = with_one_f1_lfull_document(
+        with_input_cache_meta(supported_h5b_records()), token_length=token_length
+    )
+
+    details = judge_hypotheses(records, make_rules()).judgments["H5b"].details
+
+    assert list(details[F1_LFULL_LENGTH_GAPS]) == [run_id]
+    assert details[F1_LFULL_LENGTH_GAPS][run_id] in details["decomposition_skipped"]
+
+
+def test_h5b_lists_no_unchecked_run_when_every_f1_lfull_length_is_intact() -> None:
+    details = (
+        judge_hypotheses(with_input_cache_meta(supported_h5b_records()), make_rules())
+        .judgments["H5b"]
+        .details
+    )
+
+    assert details["decomposition"] is not None
+    assert details[F1_LFULL_LENGTH_GAPS] == {}
 
 
 def test_lfull_cap_above_l512_is_accepted_as_configured() -> None:

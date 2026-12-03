@@ -70,6 +70,11 @@ def main(argv: Sequence[str] | None = None) -> list[Path]:
 
     for hypothesis_id, judgment in report.judgments.items():
         print(f"[judge] {hypothesis_id}: {judgment.verdict.value} ({judgment.kind})")
+        skipped = judgment.details.get("decomposition_skipped")
+        if skipped:
+            # The auxiliary split only; the verdict above stands (PR #41 review). F1 Lfull runs
+            # with unchecked lengths are also left out of the length-bucket/view-ratio tables.
+            print(f"[judge] {hypothesis_id} decomposition skipped: {skipped}")
     print(f"[report] {len(paths)} file(s) in {args.output_dir}")
     for path in paths:
         print(f"  {path.name}")
