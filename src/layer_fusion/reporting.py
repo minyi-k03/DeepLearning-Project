@@ -9,6 +9,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import fields
 from functools import cache
+from itertools import pairwise
 from pathlib import Path
 from typing import NamedTuple
 
@@ -22,7 +23,7 @@ from layer_fusion.contracts import (
     RunConfig,
 )
 from layer_fusion.inputs import assign_length_bucket, compute_view_ratio, max_length_cap
-from layer_fusion.judgment import F1_LFULL_LENGTH_GAPS, select_main_records
+from layer_fusion.judgment import length_unchecked_runs, select_main_records
 from layer_fusion.layers import EMBEDDING_SLOT, slots_for_subset
 
 
@@ -178,15 +179,17 @@ def _check_learning_rate(key: _Cell, cell: Sequence[ResultRecord]) -> None:
             )
 
 
-def _length_unchecked_runs(judgment: JudgmentReport) -> frozenset[str]:
-    """Runs the judgment seam left out because their document lengths fail the Lfull cap check.
+def _doc_ids(record: ResultRecord) -> list[str]:
+    """The run's evaluated doc ids, sorted; a repeated doc_id is refused (as in ``_documents``).
 
-    Only the auxiliary F1 Lfull runs of H5b can be listed (PR #41 review): their eval error rate
-    still counts, but their per-document lengths cannot be trusted, so the document-level checks
-    and tables skip them. Every other run keeps the full checks.
+    For a run whose lengths are not checked (PR #41 review): it skips ``_documents``, which
+    would otherwise be the only place to catch a document evaluated twice.
     """
-    h5b = judgment.judgments.get("H5b")
-    return frozenset() if h5b is None else frozenset(h5b.details.get(F1_LFULL_LENGTH_GAPS, {}))
+    ids = sorted(p.doc_id for p in record.predictions)
+    for previous, doc_id in pairwise(ids):
+        if previous == doc_id:
+            raise ValueError(f"run {record.run_id!r} evaluates doc {doc_id!r} twice")
+    return ids
 
 
 def _check_cell(
@@ -196,12 +199,15 @@ def _check_cell(
 
     That is a seed counted twice, a run trained under another setting (epochs, batch size, ...),
     mixed learning rates or broken LR-reuse provenance, or seeds evaluated on different documents.
-    A run in ``unchecked`` (``_length_unchecked_runs``) must still evaluate the same doc ids, but
-    its lengths and buckets are not compared.
+    A run in ``unchecked`` (``length_unchecked_runs``) must still evaluate the same doc ids, each
+    once, but its lengths and buckets are not compared. The reference documents come from a
+    checked run when the cell has one, so an unchecked first seed is compared with the checked
+    seeds rather than with itself (PR #41 review).
     """
     checked = [r for r in cell if r.run_id not in unchecked]
-    reference_docs = _documents(checked[0]) if checked else None
-    reference_ids = sorted(p.doc_id for p in cell[0].predictions)
+    docs_reference = checked[0] if checked else cell[0]
+    reference_docs = _documents(docs_reference) if checked else None
+    reference_ids = _doc_ids(docs_reference)
     reference = cell[0]
     seeds = {reference.config.seed}
     for record in cell[1:]:
@@ -221,13 +227,13 @@ def _check_cell(
             )
     for record in cell:
         if record.run_id in unchecked:
-            same = sorted(p.doc_id for p in record.predictions) == reference_ids
+            same = _doc_ids(record) == reference_ids
         else:
             same = _documents(record) == reference_docs
         if not same:
             raise ValueError(
-                f"runs {reference.run_id!r} and {record.run_id!r} of cell {key}: seeds must be "
-                "evaluated on the same documents (doc ids, token lengths and buckets)"
+                f"runs {docs_reference.run_id!r} and {record.run_id!r} of cell {key}: seeds must "
+                "be evaluated on the same documents (doc ids, token lengths and buckets)"
             )
     _check_learning_rate(key, cell)
 
@@ -537,10 +543,11 @@ def generate_report_artifacts(
     ``output_dir`` are refused before writing so previous outputs are neither overwritten nor left
     behind alongside a newer export (AGENTS.md §7). ``min_bucket_samples`` is the length-bucket
     minimum sample rule (TBD until locked). Runs whose lengths the judgment left unchecked
-    (``_length_unchecked_runs``) stay in every table except the length-bucket and view-ratio ones.
+    (``length_unchecked_runs``) stay in every table except the length-bucket and view-ratio ones,
+    the same rule ``judgment.length_bucket_analysis`` follows.
     """
     main = select_main_records(records)
-    unchecked = _length_unchecked_runs(judgment)
+    unchecked = length_unchecked_runs(judgment.judgments)
     cells = _cells(main, unchecked)
     tables = {
         "summary_table.csv": _summary_rows(cells),

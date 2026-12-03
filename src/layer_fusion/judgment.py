@@ -8,7 +8,7 @@ from __future__ import annotations
 import itertools
 import math
 import statistics
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from typing import Any
 
@@ -281,7 +281,9 @@ def judge_hypotheses(
     return JudgmentReport(
         judgments=judgments,
         layer_weight_analysis=layer_weight_analysis,
-        length_bucket_analysis=_length_bucket_analysis(main_records, rules),
+        length_bucket_analysis=_length_bucket_analysis(
+            main_records, rules, length_unchecked_runs(judgments)
+        ),
     )
 
 
@@ -692,9 +694,18 @@ def _le512_check(
 
 
 def _length_bucket_analysis(
-    main_records: Sequence[ResultRecord], rules: DecisionRules
+    main_records: Sequence[ResultRecord],
+    rules: DecisionRules,
+    unchecked: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
-    """Per cell error rates by length bucket, plus the L512 = Lfull check on short documents."""
+    """Per cell error rates by length bucket, plus the L512 = Lfull check on short documents.
+
+    The runs in ``unchecked`` (``length_unchecked_runs``) have untrusted lengths and are left
+    out of both, as the report leaves them out of its length-bucket table (PR #41 review): a
+    cell's ``n_seeds`` drops, and a <=512 check whose Lfull seed is gone is ``unavailable``.
+    They are listed under ``length_unchecked_runs`` when there are any.
+    """
+    main_records = [rec for rec in main_records if rec.run_id not in unchecked]
     cells: dict[str, list[ResultRecord]] = {}
     for rec in main_records:
         if any(p.length_bucket is not None for p in rec.predictions):
@@ -715,13 +726,16 @@ def _length_bucket_analysis(
         if l512 and lfull:
             key = method.value if subset is LayerSubset.ALL else f"{method.value}/{subset.value}"
             checks[key] = _le512_check(f"imdb {key}", l512, lfull)
-    return {
+    analysis: dict[str, Any] = {
         "buckets": {
             label: _bucket_rows(label, cell, rules.min_bucket_samples)
             for label, cell in cells.items()
         },
         "le512_check": checks,
     }
+    if unchecked:
+        analysis["length_unchecked_runs"] = sorted(unchecked)
+    return analysis
 
 
 def select_main_records(records: Sequence[ResultRecord]) -> list[ResultRecord]:
@@ -1525,6 +1539,17 @@ def _h5b_decomposition(
 # lengths fail the Lfull cap check (``_lfull_document_over_cap``). Those runs fed nothing, and
 # the report keeps them out of its document-level tables (reporting.py).
 F1_LFULL_LENGTH_GAPS = "f1_lfull_length_gaps"
+
+
+def length_unchecked_runs(judgments: Mapping[str, HypothesisJudgment]) -> frozenset[str]:
+    """Runs whose per-document lengths cannot be trusted: the F1 Lfull runs H5b listed.
+
+    Their eval error rate still counts, but every length-based analysis leaves them out: the
+    judgment's ``length_bucket_analysis`` and the report's length-bucket and view-ratio tables
+    use this one rule, so they count the same seeds (PR #41 review). Empty without H5b.
+    """
+    h5b = judgments.get("H5b")
+    return frozenset() if h5b is None else frozenset(h5b.details.get(F1_LFULL_LENGTH_GAPS, {}))
 
 
 def _f1_lfull_length_gaps(

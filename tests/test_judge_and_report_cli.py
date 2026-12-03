@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import importlib.util
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -25,6 +26,7 @@ from layer_fusion.contracts import (  # noqa: E402
     Verdict,
 )
 from layer_fusion.inputs import assign_length_bucket  # noqa: E402
+from layer_fusion.judgment import judge_hypotheses, load_decision_rules  # noqa: E402
 from layer_fusion.layers import NUM_LAYER_VECTORS  # noqa: E402
 from layer_fusion.records import save_result_record  # noqa: E402
 from layer_fusion.runner import run_experiment  # noqa: E402
@@ -351,3 +353,122 @@ def test_a_broken_b0_or_f2_lfull_length_is_still_refused(
     with pytest.raises(SystemExit, match=reason):
         cli.main(_args(_save_all(broken, tmp_path / "runs"), out))
     assert not out.exists()
+
+
+def _change_f1_lfull_run(
+    records: list[ResultRecord],
+    seed: int,
+    change: Callable[[list[PredictionRecord]], list[PredictionRecord]],
+) -> tuple[list[ResultRecord], str]:
+    """Apply ``change`` to the predictions of the F1 Lfull run of ``seed``; every other run is
+    intact. Returns the records and the changed run id."""
+    target = next(
+        r
+        for r in records
+        if r.config.fusion_method is FusionMethod.F1
+        and r.config.input_setting is InputSetting.LFULL
+        and r.config.seed == seed
+    )
+    changed = replace(target, predictions=change(list(target.predictions)))
+    return [changed if r is target else r for r in records], target.run_id
+
+
+@pytest.mark.parametrize("seed", [0, 1])
+@pytest.mark.parametrize(
+    ("new_id", "reason"),
+    [(None, r"evaluates doc 'imdb-\d+' twice"), ("imdb-renamed", "same documents")],
+    ids=["duplicate-id", "renamed-id"],
+)
+def test_an_f1_lfull_run_left_unchecked_must_still_evaluate_the_same_documents(
+    seed: int, new_id: str | None, reason: str, tmp_path: Path
+) -> None:
+    """PR #41 review: a run whose lengths are skipped still has its doc ids checked.
+
+    One long document loses its length (so H5b leaves the run unchecked) and another long
+    document takes a repeated or a new id. Seed 0 is the first run of its cell, so its ids must
+    not become the reference that only they are compared with: both seeds are refused.
+    """
+
+    def change(preds: list[PredictionRecord]) -> list[PredictionRecord]:
+        first, second = [p for p in preds if (p.token_length or 0) > 512][:2]
+        doc_id = first.doc_id if new_id is None else new_id
+        return [
+            replace(p, token_length=None)
+            if p is first
+            else replace(p, doc_id=doc_id)
+            if p is second
+            else p
+            for p in preds
+        ]
+
+    broken, _ = _change_f1_lfull_run(_h5b_records(), seed, change)
+    out = tmp_path / "report"
+
+    with pytest.raises(SystemExit, match=reason):
+        cli.main(_args(_save_all(broken, tmp_path / "runs"), out))
+    assert not out.exists()
+
+
+_ONE_BROKEN_F1_LFULL_DOCUMENT = {
+    "long-length-missing": (lambda p: p.token_length > 512, {"token_length": None}),
+    "long-length-and-bucket-missing": (
+        lambda p: p.token_length > 512,
+        {"token_length": None, "length_bucket": None},
+    ),
+    "short-length-missing": (lambda p: p.token_length <= 512, {"token_length": None}),
+}
+
+
+@pytest.mark.parametrize(
+    ("is_target", "fields"),
+    list(_ONE_BROKEN_F1_LFULL_DOCUMENT.values()),
+    ids=list(_ONE_BROKEN_F1_LFULL_DOCUMENT),
+)
+def test_the_judgment_and_the_report_leave_out_the_same_unchecked_seed_per_length_bucket(
+    is_target: Callable[[PredictionRecord], bool], fields: dict[str, object], tmp_path: Path
+) -> None:
+    """PR #41 review: ``length_bucket_analysis`` and length_bucket_table.csv count the same seeds.
+
+    A long document without a length kept 3 seeds in the judgment but 2 in the CSV; with its
+    bucket gone too, or a short document without a length (the <=512 check), the judgment
+    stopped. The run H5b leaves unchecked is now out of both, so both say ``n_seeds=2``.
+    """
+
+    def change(preds: list[PredictionRecord]) -> list[PredictionRecord]:
+        doc = next(p for p in preds if is_target(p))
+        return [replace(p, **fields) if p is doc else p for p in preds]  # type: ignore[arg-type]
+
+    broken, run_id = _change_f1_lfull_run(_h5b_records(), 0, change)
+    out = tmp_path / "report"
+
+    report = judge_hypotheses(broken, load_decision_rules(str(RULES)))
+    paths = cli.main(_args(_save_all(broken, tmp_path / "runs"), out))
+
+    analysis = report.length_bucket_analysis
+    assert analysis["length_unchecked_runs"] == [run_id]
+    assert "do not pair up" in analysis["le512_check"]["F1"]["unavailable"]
+    assert analysis["le512_check"]["F2"]["same_documents"] is True
+    judged = {
+        (label, bucket): (row["n_docs"], row["n_seeds"])
+        for label, rows in analysis["buckets"].items()
+        for bucket, row in rows.items()
+    }
+    assert out / "length_bucket_table.csv" in paths
+    cell_fields = (
+        "dataset",
+        "data_amount",
+        "backbone_condition",
+        "input_setting",
+        "fusion_method",
+        "layer_subset",
+    )
+    exported = {
+        ("/".join(row[f] for f in cell_fields), row["length_bucket"]): (
+            int(row["n_docs"]),
+            int(row["n_seeds"]),
+        )
+        for row in _rows(out / "length_bucket_table.csv")
+    }
+    assert judged == exported
+    f1_lfull = {k: v for k, v in judged.items() if k[0] == "imdb/full/frozen/Lfull/F1/all"}
+    assert f1_lfull and {n_seeds for _, n_seeds in f1_lfull.values()} == {2}

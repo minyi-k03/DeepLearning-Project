@@ -495,6 +495,49 @@ def test_a_run_left_unchecked_by_h5b_must_still_evaluate_the_same_documents(
         generate_report_artifacts(records, h5b_left_unchecked(records[1].run_id), tmp_path)
 
 
+def test_a_first_seed_left_unchecked_is_compared_with_the_checked_seeds(tmp_path: Path) -> None:
+    """PR #41 review: an unchecked seed 0 must not be the reference of its own doc ids.
+
+    The ids come from a seed whose lengths were checked, so seed 0's other documents are seen.
+    """
+    unchecked = renamed(
+        without_one_length(
+            make_imdb_record(FusionMethod.F1, 0, set(), input_setting=InputSetting.LFULL)
+        ),
+        "other",
+    )
+    records = [
+        unchecked,
+        make_imdb_record(FusionMethod.F1, 1, set(), input_setting=InputSetting.LFULL),
+    ]
+
+    with pytest.raises(ValueError, match="same documents"):
+        generate_report_artifacts(records, h5b_left_unchecked(unchecked.run_id), tmp_path)
+
+
+def test_a_run_left_unchecked_that_evaluates_one_document_twice_is_refused(
+    tmp_path: Path,
+) -> None:
+    """PR #41 review: skipping the lengths never skips the repeated-doc_id check.
+
+    Every seed of the cell is unchecked and repeats the same id, so comparing the seeds with
+    each other alone would let both through.
+    """
+    records = []
+    for seed in (0, 1):
+        record = without_one_length(
+            make_imdb_record(FusionMethod.F1, seed, set(), input_setting=InputSetting.LFULL)
+        )
+        record.predictions[1] = replace(record.predictions[1], doc_id="imdb-000")
+        records.append(record)
+
+    with pytest.raises(ValueError, match="evaluates doc 'imdb-000' twice"):
+        generate_report_artifacts(
+            records, h5b_left_unchecked(*(r.run_id for r in records)), tmp_path
+        )
+    assert not tmp_path.joinpath("summary_table.csv").exists()
+
+
 def test_a_broken_length_in_a_run_h5b_did_not_list_is_still_refused(tmp_path: Path) -> None:
     """Listing one run never relaxes another: its length/bucket mismatch is refused as before."""
     listed = make_imdb_record(FusionMethod.F1, 0, set(), input_setting=InputSetting.LFULL)
