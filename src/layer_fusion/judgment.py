@@ -703,7 +703,8 @@ def _length_bucket_analysis(
     The runs in ``unchecked`` (``length_unchecked_runs``) have untrusted lengths and are left
     out of both, as the report leaves them out of its length-bucket table (PR #41 review): a
     cell's ``n_seeds`` drops, or the cell is gone when every seed is left out. A <=512 check
-    with a run left out is ``unavailable``, naming the runs and why, rather than missing. They
+    with a run left out is ``unavailable``, naming the runs and why, rather than missing, also
+    when the method has no runs at the other input setting (SPEC, PR #41). They
     are listed under ``length_unchecked_runs`` when there are any.
     """
     kept = [rec for rec in main_records if rec.run_id not in unchecked]
@@ -715,29 +716,30 @@ def _length_bucket_analysis(
         return {}
 
     checks: dict[str, Any] = {}
+    # The methods of the bucketed IMDB cells, plus those of left-out runs: a method whose every
+    # IMDB run is left out still gets its entry (PR #41 review).
     methods = {
         (rec.config.fusion_method, rec.config.layer_subset)
-        for cell in cells.values()
-        for rec in cell
+        for rec in main_records
         if rec.config.dataset is DatasetName.IMDB
+        and (rec.run_id in unchecked or any(p.length_bucket is not None for p in rec.predictions))
     }
     for method, subset in sorted(methods, key=lambda m: (m[0].value, m[1].value)):
         l512 = _imdb_records(main_records, method, InputSetting.L512, subset)
         lfull = _imdb_records(main_records, method, InputSetting.LFULL, subset)
-        if not (l512 and lfull):
-            continue
         key = method.value if subset is LayerSubset.ALL else f"{method.value}/{subset.value}"
         left_out = sorted(rec.run_id for rec in [*l512, *lfull] if rec.run_id in unchecked)
-        checks[key] = (
-            {
+        # Checked before the pairing: a left-out run is named even when the method has no runs
+        # at the other input setting, where the check would otherwise be silently skipped.
+        if left_out:
+            checks[key] = {
                 "unavailable": (
                     f"runs {left_out} are left out of the length analysis: their document "
                     "lengths are unchecked (length_unchecked_runs)"
                 )
             }
-            if left_out
-            else _le512_check(f"imdb {key}", l512, lfull)
-        )
+        elif l512 and lfull:
+            checks[key] = _le512_check(f"imdb {key}", l512, lfull)
     analysis: dict[str, Any] = {
         "buckets": {
             label: _bucket_rows(label, cell, rules.min_bucket_samples)

@@ -560,3 +560,76 @@ def test_the_le512_check_names_why_f1_is_unavailable_when_every_f1_lfull_seed_is
     assert [r["n_seeds"] for r in summary] == ["3"]
     assert not [r for r in _rows(out / "length_bucket_table.csv") if is_f1_lfull(r)]
     assert "imdb/full/frozen/Lfull/F1/all" not in report.length_bucket_analysis["buckets"]
+
+
+def _drop_one_long_length(preds: list[PredictionRecord]) -> list[PredictionRecord]:
+    """One long document loses its token_length, so H5b leaves the run unchecked; ids intact."""
+    doc = next(p for p in preds if (p.token_length or 0) > 512)
+    return [replace(p, token_length=None) if p is doc else p for p in preds]
+
+
+@pytest.mark.parametrize("f4_first", [True, False], ids=["f4-first", "f4-last"])
+def test_f1_lfull_seeds_all_left_unchecked_are_compared_with_b0_or_f2_not_with_another_method(
+    f4_first: bool, tmp_path: Path
+) -> None:
+    """PR #41 review: SPEC names B0/F2 Lfull as the reference doc ids, whatever the order.
+
+    A checked F4 Lfull run with no saved predictions shares the evaluation set. When it came
+    first it became the reference, the intact F1 seeds failed against its empty id list and
+    no report was written; when it came last the report was written.
+    """
+    from layer_fusion.reporting import generate_report_artifacts
+
+    broken, _ = _change_every_f1_lfull_run(_h5b_records(), _drop_one_long_length)
+    f4 = replace(
+        _imdb_record(FusionMethod.F4, InputSetting.LFULL, 0, set()), predictions=[]
+    )
+    records = [f4, *broken] if f4_first else [*broken, f4]
+    out = tmp_path / "report"
+
+    paths = generate_report_artifacts(
+        records, judge_hypotheses(records, load_decision_rules(str(RULES))), out
+    )
+
+    assert out / "summary_table.csv" in paths
+    summary = {
+        (r["fusion_method"], r["input_setting"]): r["n_seeds"]
+        for r in _rows(out / "summary_table.csv")
+    }
+    assert summary[("F1", "Lfull")] == "3"
+
+
+@pytest.mark.parametrize("seeds", [(0,), (0, 1, 2)], ids=["one-seed", "every-seed"])
+def test_the_le512_check_names_why_f1_is_unavailable_when_f1_has_no_l512_runs(
+    seeds: tuple[int, ...], tmp_path: Path
+) -> None:
+    """PR #41 review: without F1 L512 runs the F1 entry of the <=512 check was just gone.
+
+    SPEC: a method with a run left out of the length analysis is ``unavailable`` with the run
+    ids and the reason, whether or not the other input setting was run. The report is written.
+    """
+    records = [
+        r
+        for r in _h5b_records()
+        if not (
+            r.config.fusion_method is FusionMethod.F1
+            and r.config.input_setting is InputSetting.L512
+        )
+    ]
+    run_ids = []
+    for seed in seeds:
+        records, run_id = _change_f1_lfull_run(records, seed, _drop_one_long_length)
+        run_ids.append(run_id)
+    out = tmp_path / "report"
+
+    report = judge_hypotheses(records, load_decision_rules(str(RULES)))
+    paths = cli.main(_args(_save_all(records, tmp_path / "runs"), out))
+
+    analysis = report.length_bucket_analysis
+    assert analysis["length_unchecked_runs"] == sorted(run_ids)
+    checks = analysis["le512_check"]
+    assert sorted(checks) == ["B0", "F1", "F2"]
+    reason = checks["F1"]["unavailable"]
+    assert "unchecked" in reason and all(run_id in reason for run_id in run_ids)
+    assert checks["B0"]["same_documents"] is True and checks["F2"]["same_documents"] is True
+    assert out / "summary_table.csv" in paths

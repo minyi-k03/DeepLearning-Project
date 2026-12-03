@@ -201,23 +201,42 @@ def _evaluation_set(key: _Cell) -> tuple[str, str, str, str]:
     return key.dataset, key.data_amount, key.backbone_condition, key.input_setting
 
 
+# The runs whose doc ids an all-unchecked cell is compared with (SPEC, PR #41): H5b checks the
+# Lfull lengths of B0 and F2, so their documents are the trusted ones. In this order of choice.
+_OUTSIDE_REFERENCE_METHODS = (FusionMethod.B0, FusionMethod.F2)
+
+
 def _outside_reference(
     key: _Cell, cells: dict[_Cell, list[ResultRecord]], unchecked: frozenset[str]
 ) -> ResultRecord | None:
-    """For a cell whose every run is in ``unchecked``: a checked run of its evaluation set.
+    """For a cell whose every run is in ``unchecked``: a checked B0/F2 run of its evaluation set.
 
     Seeds that share the same wrong documents agree with each other, so only a run whose lengths
-    were checked (B0/F2 Lfull for the F1 Lfull runs H5b lists) can show it (PR #41 review).
-    ``None`` when the cell has a checked run of its own, or no such run exists.
+    were checked can show it (PR #41 review). SPEC names B0/F2 Lfull, and the run must have
+    predictions: another method (an F4 run that saved none) must not become the reference just
+    because it came first. The choice is B0 before F2, then the lowest seed, whatever the order
+    of the records. ``None`` when the cell has a checked run of its own, or no such run exists.
     """
     if any(r.run_id not in unchecked for r in cells[key]):
         return None
-    for other_key, other in cells.items():
-        if other_key != key and _evaluation_set(other_key) == _evaluation_set(key):
-            for record in other:
-                if record.run_id not in unchecked:
-                    return record
-    return None
+    candidates = [
+        record
+        for other_key, other in cells.items()
+        if other_key != key and _evaluation_set(other_key) == _evaluation_set(key)
+        for record in other
+        if record.run_id not in unchecked
+        and record.config.fusion_method in _OUTSIDE_REFERENCE_METHODS
+        and record.predictions
+    ]
+    return min(
+        candidates,
+        key=lambda r: (
+            _OUTSIDE_REFERENCE_METHODS.index(r.config.fusion_method),
+            r.config.seed,
+            r.run_id,
+        ),
+        default=None,
+    )
 
 
 def _check_cell(
@@ -241,8 +260,8 @@ def _check_cell(
     if docs_reference is None:
         raise ValueError(
             f"cell {key}: the lengths of every run {[r.run_id for r in cell]} were left "
-            "unchecked and no run with checked lengths evaluates the same documents "
-            f"({_evaluation_set(key)}), so their doc ids cannot be checked"
+            "unchecked and no run with checked lengths (B0/F2 with predictions) evaluates the "
+            f"same documents ({_evaluation_set(key)}), so their doc ids cannot be checked"
         )
     reference_docs = _documents(docs_reference) if checked else None
     reference_ids = _doc_ids(docs_reference)

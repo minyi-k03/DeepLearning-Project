@@ -591,6 +591,48 @@ def test_a_cell_left_unchecked_with_no_checked_run_to_compare_with_is_refused(
         )
 
 
+def _without_predictions(record: ResultRecord) -> ResultRecord:
+    record.predictions = []
+    return record
+
+
+@pytest.mark.parametrize(
+    "checked",
+    [
+        pytest.param(
+            lambda: make_imdb_record(FusionMethod.F4, 0, set(), input_setting=InputSetting.LFULL),
+            id="only-f4",
+        ),
+        pytest.param(
+            lambda: _without_predictions(
+                make_imdb_record(FusionMethod.B0, 0, set(), input_setting=InputSetting.LFULL)
+            ),
+            id="b0-without-predictions",
+        ),
+    ],
+)
+def test_a_cell_left_unchecked_is_compared_only_with_a_b0_or_f2_run_with_predictions(
+    tmp_path: Path, checked: Callable[[], ResultRecord]
+) -> None:
+    """PR #41 review: SPEC names B0/F2 Lfull, with predictions, as the reference doc ids.
+
+    Another method, or a B0 run that saved no predictions, does not count, so with nothing else
+    the doc ids cannot be checked and the cell is refused.
+    """
+    unchecked = [
+        without_one_length(
+            make_imdb_record(FusionMethod.F1, seed, set(), input_setting=InputSetting.LFULL)
+        )
+        for seed in (0, 1)
+    ]
+    records = [checked(), *unchecked]
+
+    with pytest.raises(ValueError, match="no run with checked lengths"):
+        generate_report_artifacts(
+            records, h5b_left_unchecked(*(r.run_id for r in unchecked)), tmp_path
+        )
+
+
 def test_a_broken_length_in_a_run_h5b_did_not_list_is_still_refused(tmp_path: Path) -> None:
     """Listing one run never relaxes another: its length/bucket mismatch is refused as before."""
     listed = make_imdb_record(FusionMethod.F1, 0, set(), input_setting=InputSetting.LFULL)
