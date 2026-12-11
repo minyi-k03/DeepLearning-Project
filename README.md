@@ -1,5 +1,14 @@
 # Layer Fusion Study — ModernBERT-base
 
+![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
+![PyTorch](https://img.shields.io/badge/PyTorch-2.15-EE4C2C?logo=pytorch&logoColor=white)
+![Transformers](https://img.shields.io/badge/Transformers-5.23-FFD21E?logo=huggingface&logoColor=black)
+![Datasets](https://img.shields.io/badge/HF%20Datasets-5.2-FFD21E?logo=huggingface&logoColor=black)
+![pytest](https://img.shields.io/badge/pytest-9.2-0A9EDC?logo=pytest&logoColor=white)
+![Dev Container](https://img.shields.io/badge/Dev%20Container-Docker-2496ED?logo=docker&logoColor=white)
+![GPU](https://img.shields.io/badge/NVIDIA-RTX%205090-76B900?logo=nvidia&logoColor=white)
+[![Verify](https://github.com/minyi-k03/DeepLearning-Project/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/minyi-k03/DeepLearning-Project/actions/workflows/ci.yml)
+
 **사전학습 언어모델의 여러 층을 섞으면 분류가 좋아질까?** 고정된 ModernBERT-base의 층 표현 23개(임베딩 1개 + 22개 층)를 결합하는 방식 6가지를 3개 데이터셋에서 비교한 심층학습 기말 프로젝트입니다. 
 ![전체 파이프라인과 결합 방식](docs/report/figures/fig0_architecture.png)
 
@@ -78,10 +87,6 @@
 - 백본은 ModernBERT-base 하나이고 파인튜닝은 MNLI에서만 3개 시드로 실행했습니다.
 
 다음 단계로는 F4 게이트 뒤에 같은 MLP를 붙여 헤드 용량을 맞춘 비교, 데이터 양을 여러 단계로 나눈 실험, 다른 백본으로의 확장을 생각하고 있습니다.
-
-## 기술 스택
-
-Python 3.11 · PyTorch 2.15 · Hugging Face transformers 5.23 · NumPy · SciPy · matplotlib · pytest · ruff · GitHub Actions · Dev Containers · NVIDIA RTX 5090
 
 ## 실행 방법
 
