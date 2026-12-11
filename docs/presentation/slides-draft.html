@@ -1,0 +1,857 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>발표자료 시안 v1 | ModernBERT-base 층 결합 분류 연구</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --paper: #FFFFFF;
+  --ink: #18212B;
+  --ink-2: #4E5A66;
+  --ink-3: #7A8591;
+  --rule: #D8DDE3;
+  --wash: #F1F3F5;
+  --global: #0072B2;
+  --local: #009E73;
+  --head: #D55E00;
+  --emb: #9AA3AD;
+  --page: #E6E9ED;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--page);
+  color: var(--ink);
+  font-family: "IBM Plex Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---------- review page chrome ---------- */
+.toolbar {
+  position: sticky; top: 0; z-index: 10;
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  padding: 12px 24px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--rule);
+  font-size: 15px;
+}
+.toolbar strong { font-size: 16px; font-weight: 600; margin-right: auto; }
+.toolbar button {
+  font: inherit; font-size: 15px;
+  padding: 7px 14px;
+  border: 1px solid var(--ink); border-radius: 6px;
+  background: var(--paper); color: var(--ink); cursor: pointer;
+}
+.toolbar button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+.toolbar .hint { color: var(--ink-2); }
+button:focus-visible { outline: 3px solid var(--global); outline-offset: 2px; }
+
+.deck { display: grid; gap: 40px; justify-items: center; padding: 32px 16px 80px; }
+.part-label { width: min(100%, 1280px); font-size: 18px; font-weight: 600; color: var(--ink-2); margin: 24px 0 -20px; }
+.unit { width: min(100%, 1280px); }
+.unit-meta { display: flex; gap: 12px; font-size: 14px; color: var(--ink-2); margin-bottom: 8px; }
+.frame {
+  position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden;
+  background: var(--paper);
+  box-shadow: 0 1px 2px rgba(24,33,43,.08), 0 8px 24px rgba(24,33,43,.06);
+}
+.notes {
+  display: none;
+  margin-top: 12px; padding: 14px 18px;
+  background: var(--paper); border-left: 4px solid var(--ink);
+  font-size: 15px; line-height: 1.7; color: var(--ink);
+}
+.notes b { font-weight: 600; }
+body.show-notes .notes { display: block; }
+
+/* ---------- present mode ---------- */
+body.present { background: #fff; overflow: hidden; }
+body.present .toolbar, body.present .part-label, body.present .unit-meta, body.present .notes { display: none; }
+body.present .deck { padding: 0; display: block; }
+body.present .unit { display: none; }
+body.present .unit.current {
+  display: block; position: fixed; inset: 0; width: 100vw; height: 100vh;
+  display: grid; place-items: center;
+}
+body.present .unit.current .frame { width: min(100vw, calc(100vh * 16 / 9)); box-shadow: none; }
+
+/* ---------- slide canvas: 1600 x 900, scaled ---------- */
+.slide {
+  position: absolute; top: 0; left: 0;
+  width: 1600px; height: 900px;
+  transform-origin: 0 0; transform: scale(var(--k, .8));
+  padding: 0 72px;
+  display: grid; grid-template-rows: 72px auto 1fr 52px;
+  font-size: 26px; line-height: 1.55;
+}
+.topbar { display: flex; align-items: center; gap: 22px; font-size: 19px; color: var(--ink-2); }
+.strip { display: flex; gap: 3px; }
+.strip i { display: block; width: 9px; height: 22px; background: var(--local); opacity: .16; }
+.strip i.g { background: var(--global); }
+.strip i.on { opacity: 1; }
+.topbar .sec { font-weight: 500; }
+.topbar .pg { margin-left: auto; font-variant-numeric: tabular-nums; }
+
+.claim { padding-top: 22px; padding-bottom: 26px; }
+.claim h2 {
+  margin: 0; max-width: 1400px;
+  font-size: 46px; line-height: 1.32; font-weight: 700; letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.claim p { margin: 12px 0 0; font-size: 24px; color: var(--ink-2); }
+
+.foot { display: flex; align-items: center; justify-content: space-between; font-size: 17px; color: var(--ink-3); border-top: 1px solid var(--rule); }
+
+.body { min-height: 0; }
+
+/* evidence layout: figure + side list */
+.ev { display: grid; grid-template-columns: 1fr 440px; gap: 56px; align-items: start; }
+.ev.wide-side { grid-template-columns: 1fr 560px; }
+.ev.narrow-side { grid-template-columns: 1fr 300px; gap: 40px; }
+figure { margin: 0; }
+figure img { display: block; width: 100%; height: auto; }
+figcaption { margin-top: 10px; font-size: 19px; line-height: 1.45; color: var(--ink-2); }
+figcaption b { color: var(--ink); font-weight: 600; }
+
+.facts { list-style: none; margin: 0; padding: 0; }
+.facts li { padding: 14px 0 16px; border-top: 1px solid var(--rule); }
+.facts li:first-child { border-top: 2px solid var(--ink); }
+.facts b { display: block; font-size: 27px; line-height: 1.35; font-weight: 700; font-variant-numeric: tabular-nums; }
+.facts span { display: block; margin-top: 4px; font-size: 22px; line-height: 1.5; color: var(--ink-2); }
+.facts .neg b { color: var(--head); }
+.facts .caveat { border-top-style: dashed; }
+.facts .caveat span { color: var(--ink); }
+
+/* tables */
+.tbl { width: 100%; border-collapse: collapse; font-size: 27px; line-height: 1.4; }
+.tbl th { text-align: left; font-size: 20px; font-weight: 600; color: var(--ink-2); padding: 8px 14px 10px; border-bottom: 2px solid var(--ink); white-space: nowrap; }
+.tbl td { padding: 14px 14px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+.tbl .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tbl th.n { text-align: right; }
+.tbl .id { font-weight: 700; white-space: nowrap; }
+.tbl .dim { color: var(--ink-3); }
+.tbl tr.key td { background: var(--wash); }
+.tbl tfoot td { border-bottom: none; border-top: 2px solid var(--ink); font-weight: 700; }
+.tbl.compact { font-size: 25px; }
+.tbl.compact td { padding: 11px 12px; }
+.tbl.compact th { padding: 6px 12px 8px; }
+.tbl.dense { font-size: 23px; }
+.tbl.dense td { padding: 8px 12px; }
+.better { font-weight: 700; }
+.worse { color: var(--head); font-weight: 600; }
+
+/* verdict badges: shape, not hue, carries meaning */
+.v { display: inline-block; padding: 3px 14px; border-radius: 6px; font-size: 23px; font-weight: 700; white-space: nowrap; line-height: 1.45; }
+.v-yes { background: var(--ink); color: var(--paper); }
+.v-weak { border: 2px dashed var(--ink); color: var(--ink); padding: 1px 12px; }
+.v-no { background: var(--wash); color: var(--ink-2); }
+.v-explore { border: 1px solid var(--rule); color: var(--ink-2); font-weight: 500; }
+.rev { display: block; margin-top: 4px; font-size: 19px; color: var(--head); font-weight: 600; }
+
+.note-line { margin-top: 20px; font-size: 22px; color: var(--ink-2); }
+
+/* ---------- cover ---------- */
+.s-cover { grid-template-rows: 72px auto 1fr auto; }
+.s-cover .kicker { font-size: 24px; color: var(--ink-2); padding-top: 40px; }
+.s-cover h1 { margin: 10px 0 0; font-size: 76px; line-height: 1.15; font-weight: 700; letter-spacing: -0.03em; }
+.s-cover .sub { margin: 18px 0 0; font-size: 36px; line-height: 1.35; color: var(--ink-2); font-weight: 500; }
+.hero { position: relative; align-self: end; padding-bottom: 8px; }
+.hero-bars { display: flex; align-items: flex-end; gap: 8px; height: 300px; border-bottom: 2px solid var(--ink); }
+.hero-bars .bar { position: relative; flex: 1; min-height: 6px; background: var(--local); transform-origin: bottom; }
+.hero-bars .bar.g { background: var(--global); }
+.hero-bars .bar.e { background: var(--emb); }
+.hero-bars .bar em { position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); font-style: normal; font-size: 22px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hero-ticks { display: flex; gap: 8px; margin-top: 6px; }
+.hero-ticks span { flex: 1; text-align: center; font-size: 16px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.hero-cap { margin-top: 8px; font-size: 19px; color: var(--ink-2); }
+.hero-cap i { display: inline-block; width: 14px; height: 14px; margin: 0 6px 0 14px; vertical-align: -1px; font-style: normal; }
+.s-cover .who { display: flex; align-items: flex-end; gap: 56px; padding: 26px 0 40px; font-size: 24px; }
+.s-cover .who b { display: block; font-size: 28px; font-weight: 700; }
+.s-cover .who span { color: var(--ink-2); font-size: 21px; }
+.s-cover .who .date { margin-left: auto; text-align: right; color: var(--ink-2); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .hero-bars.animate .bar { animation: rise .9s cubic-bezier(.2,.7,.2,1) both; animation-delay: calc(var(--i) * 28ms); }
+  @keyframes rise { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+}
+
+/* ---------- background slide: layer stack diagram ---------- */
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 72px; align-items: start; }
+.prose p { margin: 0 0 26px; font-size: 28px; line-height: 1.5; }
+.prose .cite { display: block; margin-top: 2px; color: var(--ink-3); font-size: 20px; }
+.stack { display: flex; gap: 6px; align-items: flex-end; }
+.stack div { flex: 1; height: 150px; background: var(--local); }
+.stack div.g { background: var(--global); height: 190px; }
+.stack-ticks { display: flex; gap: 6px; margin-top: 6px; }
+.stack-ticks span { flex: 1; text-align: center; font-size: 16px; color: var(--ink-3); }
+.legend { margin-top: 22px; display: grid; gap: 10px; font-size: 23px; }
+.legend div { display: grid; grid-template-columns: 26px 1fr; gap: 12px; align-items: baseline; }
+.legend i { display: block; width: 22px; height: 22px; transform: translateY(3px); }
+.question { margin-top: 30px; padding: 20px 26px; border-left: 6px solid var(--global); background: var(--wash); font-size: 27px; line-height: 1.5; font-weight: 600; }
+
+/* data slide */
+.lengths { display: grid; grid-template-columns: repeat(3, 1fr) 1.25fr; gap: 32px; margin-top: 40px; }
+.lengths div b { display: block; font-size: 29px; }
+.lengths div span { display: block; font-size: 23px; color: var(--ink-2); line-height: 1.45; margin-top: 4px; }
+.lengths .callout { border-left: 4px solid var(--head); padding-left: 20px; }
+
+/* rules box */
+.rules h3 { margin: 0 0 12px; font-size: 28px; font-weight: 700; }
+.rules ol { margin: 0 0 24px; padding-left: 30px; font-size: 25px; line-height: 1.5; }
+.rules ol li { margin-bottom: 8px; }
+.rules ul { margin: 0; padding-left: 24px; font-size: 24px; line-height: 1.5; color: var(--ink-2); }
+.rules ul li { margin-bottom: 6px; }
+.rules .frozen { display: inline-block; margin-bottom: 24px; font-size: 22px; padding: 4px 12px; border: 1px solid var(--ink); border-radius: 6px; }
+
+/* limitations */
+.pair .tbl td:first-child { width: 48%; }
+.pair .tbl td b { font-weight: 700; }
+
+/* conclusion */
+.takeaways { list-style: none; margin: 0; padding: 0; counter-reset: t; max-width: 1300px; }
+.takeaways li { display: grid; grid-template-columns: 1fr 260px; gap: 40px; padding: 26px 0; border-top: 1px solid var(--rule); font-size: 32px; line-height: 1.45; }
+.takeaways li:first-child { border-top: 2px solid var(--ink); }
+.takeaways li span { font-size: 21px; color: var(--ink-2); text-align: right; padding-top: 6px; }
+.thanks { margin-top: 48px; font-size: 34px; font-weight: 600; }
+
+/* ---------- print: one 1600x900 slide per PDF page ---------- */
+@page { size: 1600px 900px; margin: 0; }
+@media print {
+  html, body { background: #fff; margin: 0; }
+  .toolbar, .part-label, .unit-meta, .notes { display: none !important; }
+  .deck { display: block; padding: 0; gap: 0; }
+  .unit { width: 1600px; height: 900px; break-after: page; page-break-after: always; overflow: hidden; }
+  .unit:last-of-type { break-after: auto; page-break-after: auto; }
+  .frame { width: 1600px; height: 900px; aspect-ratio: auto; box-shadow: none; }
+  .slide { transform: none !important; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+</style>
+</head>
+<body>
+
+<div class="toolbar" role="toolbar" aria-label="시안 보기 설정">
+  <strong>발표자료 시안 v1 (승인 전, PDF/PPTX 미생성)</strong>
+  <button type="button" id="btn-notes" aria-pressed="false">발표 노트 보기 (N)</button>
+  <button type="button" id="btn-present">발표 모드 (F)</button>
+  <span class="hint">발표 모드: ← → 이동, Esc 종료</span>
+</div>
+
+<main class="deck" id="deck">
+
+<!-- ================= 1. COVER ================= -->
+<div class="unit" data-main data-section="표지">
+  <div class="unit-meta"><span class="no"></span><span>표지</span></div>
+  <div class="frame"><div class="slide s-cover">
+    <div class="topbar"><div class="strip"></div><span class="pg"></span></div>
+    <div>
+      <div class="kicker">심층학습 기말 프로젝트, Track A</div>
+      <h1>ModernBERT-base 층 결합 분류 연구</h1>
+      <p class="sub">여러 층의 표현을 섞으면 언제 분류가 좋아지는가</p>
+    </div>
+    <div class="hero">
+      <div class="hero-bars" id="hero-bars" aria-label="MNLI에서 F2가 학습한 층 가중치. 11층 0.39, 15층 0.32, 22층 0.21에 집중"></div>
+      <div class="hero-ticks" id="hero-ticks" aria-hidden="true"></div>
+      <div class="hero-cap">MNLI에서 F2가 학습한 층 가중치 (5개 시드 평균)
+        <i style="background:var(--global)"></i>전역 어텐션 층<i style="background:var(--local)"></i>지역 어텐션 층<i style="background:var(--emb)"></i>임베딩</div>
+    </div>
+    <div class="who">
+      <div><b>고용민</b><span>모델, 결합 방식, 판정 분석</span></div>
+      <div><b>차가원</b><span>인프라, 층 벡터 추출, 실행 대기열</span></div>
+    </div>
+  </div></div>
+  <aside class="notes"><b>(15초)</b> 안녕하세요. ModernBERT-base의 여러 층 표현을 섞으면 언제 분류가 좋아지는지 실험한 결과를 발표하겠습니다. 아래 막대는 실제로 모델이 MNLI에서 학습한 층 가중치인데, 22개 층 중 11층, 15층, 22층 세 개에 거의 모든 무게를 실었습니다.</aside>
+</div>
+
+<!-- ================= 2. BACKGROUND ================= -->
+<div class="unit" data-main data-section="배경">
+  <div class="unit-meta"><span class="no"></span><span>배경</span></div>
+  <div class="frame"><div class="slide">
+    <div class="topbar"><div class="strip"></div><span class="sec"></span><span class="pg"></span></div>
+    <div class="claim"><h2>분류기는 보통 마지막 층만 쓰지만 층마다 담긴 정보는 다르다</h2></div>
+    <div class="body two">
+      <div class="prose">
+        <p>BERT에서 문법 정보는 앞쪽 층, 의미 정보는 뒤쪽 층에서 주로 드러난다. <span class="cite">Tenney et al., 2019</span></p>
+        <p>과제에 따라 가장 잘 전이되는 층이 마지막 층이 아닐 수 있다. <span class="cite">Liu et al., 2019</span></p>
+        <p>그래서 마지막 4개 층 연결(BERT), 층별 가중합(ELMo) 같은 결합 방식이 쓰였다. <span class="cite">Devlin et al., 2019; Peters et al., 2018</span></p>
+        <p>하지만 이 연구들은 모든 층이 입력 전체를 보는 모델이 기준이었다. ModernBERT는 구조가 다르다.</p>
+      </div>
+      <div>
+        <div class="stack" id="stack" aria-label="ModernBERT-base 22개 층. 1, 4, 7, 10, 13, 16, 19, 22층이 전역 어텐션"></div>
+        <div class="stack-ticks" id="stack-ticks" aria-hidden="true"></div>
+        <div class="legend">
+          <div><i style="background:var(--global)"></i><span><b>전역 어텐션 8개 층</b>: 입력 전체를 본다 (세 층마다 한 번)</span></div>
+          <div><i style="background:var(--local)"></i><span><b>지역 어텐션 14개 층</b>: 앞뒤 64토큰, 129토큰 창만 본다</span></div>
+        </div>
+        <div class="question">입력이 길어지면 지역 층은 문서의 일부만 본다. 그때 모델은 전역 층에 더 기대는가?</div>
+      </div>
+    </div>
+    <div class="foot"><span>Warner et al., 2024 (ModernBERT). 최대 입력 8,192토큰</span><span>보고서 §1.1</span></div>
+  </div></div>
+  <aside class="notes"><b>(40초)</b> 사전학습 모델로 분류할 때는 보통 마지막 층만 분류기에 넣습니다. 그런데 층마다 담긴 정보가 다르다는 연구가 많고, 그래서 여러 층을 섞는 방법이 제안돼 왔습니다. ModernBERT는 22개 층 중 8개만 입력 전체를 보고 나머지 14개는 앞뒤 64토큰만 봅니다. 그래서 "긴 입력에서는 전역 층에 더 기대는가"라는 새 질문이 생깁니다.</aside>
+</div>
+
+<!-- ================= 3. HYPOTHESES ================= -->
+<div class="unit" data-main data-section="연구 질문">
+  <div class="unit-meta"><span class="no"></span><span>연구 질문과 가설</span></div>
+  <div class="frame"><div class="slide">
+    <div class="topbar"><div class="strip"></div><span class="sec"></span><span class="pg"></span></div>
+    <div class="claim"><h2>질문 하나를 가설 여덟 개로 나누고 판정 규칙은 결과를 보기 전에 고정했다</h2></div>
+    <div class="body">
+      <table class="tbl">
+        <thead><tr><th>가설</th><th>질문</th><th>비교</th><th>유형</th></tr></thead>
+        <tbody>
+          <tr><td class="id">H1</td><td>백본을 고정하면 결합이 마지막 층보다 나은가?</td><td>MNLI, B0 vs F2</td><td>확증</td></tr>
+          <tr><td class="id">H4′</td><td>처음 보는 장르에서도 그 효과가 유지되는가?</td><td>MNLI mismatched, B0 vs F2</td><td>확증</td></tr>
+          <tr><td class="id">H3</td><td>백본까지 파인튜닝하면 결합 효과가 줄어드는가?</td><td>F4의 효과: 고정 vs 파인튜닝</td><td>확증</td></tr>
+          <tr><td class="id">H2</td><td>데이터가 적을 때 결합 효과가 더 큰가?</td><td>F2의 효과: 소량 vs 전체</td><td>확증</td></tr>
+          <tr><td class="id">H5a</td><td>긴 입력을 자르지 않고 넣으면 좋아지는가?</td><td>IMDB, F2의 L512 vs Lfull</td><td>확증</td></tr>
+          <tr><td class="id">H5b</td><td>긴 입력의 이득이 결합에서 더 큰가?</td><td>IMDB, 길이 이득 F2 vs B0</td><td>확증</td></tr>
+          <tr><td class="id">H4</td><td>과제마다 기대는 층이 다른가?</td><td>MNLI vs SST-2 층 가중치</td><td class="dim">탐색</td></tr>
+          <tr><td class="id">H5c</td><td>입력이 길수록 전역 층에 더 기대는가?</td><td>IMDB 길이별 층 가중치</td><td class="dim">탐색</td></tr>
+        </tbody>
+      </table>
+      <p class="note-line">확증 가설은 사전 규칙으로 "지지 / 효과 없음"을 판정하고, 탐색 가설은 판정 없이 경향만 보고한다. 규칙 고정일 2026-11-25.</p>
+    </div>
+    <div class="foot"><span>B0 = 마지막 층만, F2 = 학습된 층 가중치, F4 = 문서별 가중치</span><span>보고서 §1.2, 표 1</span></div>
+  </div></div>
+  <aside class="notes"><b>(35초)</b> 연구 질문은 "층을 어떻게 결합하느냐에 따라 오차율이 얼마나 달라지고, 그 효과가 데이터 양, 백본 학습, 과제, 입력 길이에 따라 어떻게 바뀌는가"입니다. 이걸 가설 8개로 나눴고 6개는 결과를 보기 전에 정한 규칙으로 판정하는 확증 가설, 2개는 경향만 보는 탐색 가설입니다.</aside>
+</div>
+
+<!-- ================= 4. DATA ================= -->
+<div class="unit" data-main data-section="데이터">
+  <div class="unit-meta"><span class="no"></span><span>데이터셋과 전처리</span></div>
+  <div class="frame"><div class="slide">
+    <div class="topbar"><div class="strip"></div><span class="sec"></span><span class="pg"></span></div>
+    <div class="claim"><h2>과제 성격과 입력 길이가 다른 데이터셋 세 개를 썼다</h2></div>
+    <div class="body">
+      <table class="tbl">
+        <thead><tr><th>데이터셋</th><th>과제</th><th class="n">클래스</th><th class="n">학습 (90%)</th><th class="n">튜닝 분할 (10%)</th><th>평가셋</th><th class="n">평가 문서</th></tr></thead>
+        <tbody>
+          <tr><td class="id">MNLI</td><td>자연어 추론 (두 문장)</td><td class="n">3</td><td class="n">353,432</td><td class="n">39,270</td><td>validation matched + mismatched</td><td class="n">19,647</td></tr>
+          <tr><td class="id">SST-2</td><td>짧은 문장 감성</td><td class="n">2</td><td class="n">60,614</td><td class="n">6,735</td><td>validation</td><td class="n">872</td></tr>
+          <tr><td class="id">IMDB</td><td>긴 리뷰 감성</td><td class="n">2</td><td class="n">22,500</td><td class="n">2,500</td><td>test</td><td class="n">25,000</td></tr>
+          <tr><td class="id">MNLI 소량</td><td>자연어 추론</td><td class="n">3</td><td class="n">3,000</td><td class="n">39,270</td><td>MNLI와 같음</td><td class="n">19,647</td></tr>
+        </tbody>
+      </table>
+      <div class="lengths">
+        <div><b>L128</b><span>앞 32 + 뒤 94토큰. 지역 층도 입력 대부분을 보는 대조군</span></div>
+        <div><b>L512</b><span>앞 128 + 뒤 382토큰 (Sun et al., 2019)</span></div>
+        <div><b>Lfull</b><span>자르지 않음. 최장 2,971토큰, 잘린 문서 0%</span></div>
+        <div class="callout"><b>512토큰 초과는 13%뿐</b><span>3,278건. 그래서 길이 효과는 길이 구간별로도 본다</span></div>
+      </div>
+      <p class="note-line">튜닝 분할은 클래스별 10% 층화 추출이며 학습률 선택과 조기 종료에만 쓴다. 평가셋은 학습과 선택 어디에도 쓰지 않았다.</p>
+    </div>
+    <div class="foot"><span>MNLI는 두 문장을 [SEP]으로 이어 하나의 입력으로 넣었다. 소량은 클래스당 1,000건, 시드마다 새로 추출</span><span>보고서 §2, 표 2–3</span></div>
+  </div></div>
+  <aside class="notes"><b>(30초)</b> MNLI는 추론, SST-2는 짧은 감성 문장, IMDB는 긴 리뷰입니다. IMDB는 128, 512, 그리고 자르지 않은 세 가지 길이로 넣었습니다. 다만 512토큰을 넘는 문서는 13%뿐이라는 점을 기억해 주세요. 뒤에서 이 숫자가 결과 해석에 중요합니다.</aside>
+</div>
+
+<!-- ================= 5. ARCHITECTURE ================= -->
+<div class="unit" data-main data-section="모델 구조">
+  <div class="unit-meta"><span class="no"></span><span>제안 모델 구조</span></div>
+  <div class="frame"><div class="slide">
+    <div class="topbar"><div class="strip"></div><span class="sec"></span><span class="pg"></span></div>
+    <div class="claim"><h2>백본 출력은 한 번만 캐시하고 실행마다 결합 헤드만 학습한다</h2></div>
+    <div class="body ev narrow-side">
+      <figure>
+        <img src="../report/figures/fig0_architecture.png" alt="전체 파이프라인: 입력, 고정된 ModernBERT-base, 층 벡터 23개 캐시, 층별 LayerNorm, 결합(B0, F1, F2, F3, F4, B0+), 선형 분류기. 아래는 여섯 가지 결합 방식의 식">
+        <figcaption><b>그림 1.</b> 파란 괄호는 한 번 추출해 캐시, 주황 괄호는 실행마다 학습</figcaption>
+      </figure>
+      <ul class="facts">
+        <li><b>[N, 23, 768]</b><span>임베딩 + 22개 층, 패딩 뺀 토큰 평균, float16 캐시</span></li>
+        <li><b>439.7초</b><span>캐시 5개 추출 총시간. 120회 실행은 이 캐시를 재사용</span></li>
+        <li><b>최대 약 2만 개</b><span>고정 조건의 학습 파라미터. 파인튜닝 1억 4,900만 개의 0.01%</span></li>
+      </ul>
+    </div>
+    <div class="foot"><span>B0+는 F4와 파라미터 수를 맞춘 MLP 대조군 ("파라미터가 많아서" 반론 확인용)</span><span>보고서 §3, 표 4</span></div>
+  </div></div>
+  <aside class="notes"><b>(40초)</b> 백본을 고정하면 층 출력이 매번 같으므로, 23개 층 벡터를 한 번만 뽑아 캐시했습니다. 결합 전에는 학습 파라미터 없는 LayerNorm을 층마다 적용했는데 ModernBERT가 pre-norm이라 층마다 값의 크기가 달라서 "가중치가 큰 게 유용해서인지 값이 커서인지"를 구분하기 위해서입니다. 결합 방식은 마지막 층 B0, 균등 평균 F1, 학습된 층 가중치 F2, 마지막 4층 연결 F3, 문서별 가중치 F4, 그리고 F4와 파라미터 수를 맞춘 MLP 대조군 B0+입니다.</aside>
+</div>
+
+<!-- ================= 6. SETUP ================= -->
+<div class="unit" data-main data-section="실험 설정">
+  <div class="unit-meta"><span class="no"></span><span>실험 설정</span></div>
+  <div class="frame"><div class="slide">
+    <div class="topbar"><div class="strip"></div><span class="sec"></span><span class="pg"></span></div>
+    <div class="claim"><h2>같은 캐시와 같은 튜닝 예산으로, 본 실험 120회를 한 번에 하나씩 실행했다</h2></div>
+    <div class="body ev wide-side">
+      <table class="tbl compact">
+        <thead><tr><th>데이터</th><th>조건</th><th>결합 방식</th><th class="n">시드</th><th class="n">실행</th><th>가설</th></tr></thead>
+        <tbody>
+          <tr><td>MNLI</td><td>고정, 전체</td><td>B0 F1 F2 F3 F4 B0+</td><td class="n">5</td><td class="n">30</td><td>H1, H4′</td></tr>
+          <tr><td>MNLI</td><td>고정, 소량</td><td>B0 F1 F2</td><td class="n">3</td><td class="n">9</td><td>H2</td></tr>
+          <tr><td>MNLI</td><td>파인튜닝</td><td>B0 F4</td><td class="n">3</td><td class="n">6</td><td>H3</td></tr>
+          <tr><td>SST-2</td><td>고정</td><td>B0 F1 F2</td><td class="n">3</td><td class="n">9</td><td>H4</td></tr>
+          <tr><td>IMDB</td><td>고정, 길이 3종</td><td>B0 F1 F2</td><td class="n">5</td><td class="n">45</td><td>H5a, H5b</td></tr>
+          <tr><td>IMDB</td><td>고정, 길이 3종</td><td>F2 전역만 / 지역만</td><td class="n">3</td><td class="n">18</td><td>H5c</td></tr>
+          <tr><td>IMDB</td><td>고정, Lfull</td><td>F4</td><td class="n">3</td><td class="n">3</td><td>H5c</td></tr>
+        </tbody>
+        <tfoot><tr><td colspan="4">본 실험 합계</td><td class="n">120</td><td></td></tr></tfoot>
+      </table>
+      <div class="rules">
+        <h3>"지지"는 두 조건을 모두 만족할 때</h3>
+        <ol>
+          <li>오차율 차이 ≥ 시드 간 표준편차 (둘 중 큰 값)</li>
+          <li>문서 짝 검정이 시드 과반에서 유의하고 방향이 같다 (McNemar 또는 부호 검정, α = 0.05)</li>
+        </ol>
+        <span class="frozen">2026-11-25에 고정, 결과를 본 뒤 변경 없음</span>
+        <ul>
+          <li>모든 방식에 학습률 후보 3개, 최대 40에폭, 3에폭 조기 종료</li>
+          <li>학습률과 조기 종료는 튜닝 분할로만 결정</li>
+          <li>RTX 5090 한 장에서 대기열로 순차 실행</li>
+        </ul>
+      </div>
+    </div>
+    <div class="foot"><span>재현 트랙 6회와 디버깅 실행은 본 실험 표와 판정에서 제외</span><span>보고서 §4, 표 5–6</span></div>
+  </div></div>
+  <aside class="notes"><b>(35초)</b> 결합 방식끼리 공정하게 비교하려고 모든 방식이 같은 캐시, 같은 학습률 후보, 같은 에폭 상한과 조기 종료 규칙을 씁니다. 핵심 비교는 5시드, 나머지는 3시드로 총 120회입니다. "지지"라고 말하려면 차이가 시드 표준편차보다 크고, 문서 단위 짝 검정이 시드 과반에서 유의해야 합니다. 이 규칙은 결과를 보기 전에 고정했습니다.</aside>
+</div>
+
+<!-- ================= 7. VERDICT BOARD ================= -->
+<div class="unit" data-main data-section="판정 요약">
+  <div class="unit-meta"><span class="no"></span><span>판정 요약</span></div>
+  <div class="frame"><div class="slide">
+    <div class="topbar"><div class="strip"></div><span class="sec"></span><span class="pg"></span></div>
+    <div class="claim"><h2>확증 가설 여섯 개 중 셋은 지지, 하나는 약한 지지, 둘은 효과 없음</h2></div>
+    <div class="body">
+      <table class="tbl">
+        <thead><tr><th>가설</th><th>질문</th><th>판정</th><th>핵심 수치</th></tr></thead>
+        <tbody>
+          <tr><td class="id">H1</td><td>고정 백본에서 결합이 낫다</td><td><span class="v v-yes">지지</span></td><td>F2가 B0보다 오차율 1.66%p 낮음, 5/5 시드 유의</td></tr>
+          <tr><td class="id">H4′</td><td>처음 보는 장르에서도 유지된다</td><td><span class="v v-yes">지지</span></td><td>mismatched에서 1.62%p 낮음, 5/5 시드 유의</td></tr>
+          <tr><td class="id">H3</td><td>파인튜닝하면 효과가 줄어든다</td><td><span class="v v-yes">지지</span></td><td>F4의 이득 4.18%p → −0.12%p, 3/3 시드 유의</td></tr>
+          <tr><td class="id">H5b</td><td>긴 입력의 이득이 결합에서 더 크다</td><td><span class="v v-weak">약한 지지</span></td><td>이득 차이 0.39%p, 3/5 시드 유의 (과반 겨우 넘김)</td></tr>
+          <tr><td class="id">H5a</td><td>긴 입력이 효과가 있다</td><td><span class="v v-no">효과 없음</span></td><td>F2의 L512→Lfull 이득 0.34%p, 2/5 시드만 유의</td></tr>
+          <tr><td class="id">H2</td><td>소량 데이터에서 효과가 더 크다</td><td><span class="v v-no">효과 없음</span><span class="rev">방향 반대</span></td><td>소량에서는 F2가 B0보다 1.29%p <span class="worse">나쁨</span></td></tr>
+        </tbody>
+      </table>
+      <p class="note-line">탐색 가설 H4, H5c는 판정 없이 경향만 보고한다 (11번 슬라이드).</p>
+    </div>
+    <div class="foot"><span>%p = 오차율의 퍼센트포인트 차이</span><span>보고서 §5.0, 표 7</span></div>
+  </div></div>
+  <aside class="notes"><b>(25초)</b> 결과부터 한 장으로 보여 드리겠습니다. 고정 백본의 결합 효과와 장르 일반화, 파인튜닝 시 효과 소멸은 지지됐습니다. 긴 입력 관련은 약하거나 없었고 소량 데이터 가설은 오히려 반대 방향이었습니다. 이제 하나씩 근거를 보겠습니다.</aside>
+</div>
+
+<!-- ================= 8. H1 ================= -->
+<div class="unit" data-main data-section="결과: H1, H4′">
+  <div class="unit-meta"><span class="no"></span><span>결과 H1, H4′</span></div>
+  <div class="frame"><div class="slide">
+    <div class="topbar"><div class="strip"></div><span class="sec"></span><span class="pg"></span></div>
+    <div class="claim"><h2>백본을 고정하면, 층 가중치를 학습한 F2가 마지막 층(B0)보다 오차율이 1.66%p 낮다</h2></div>
+    <div class="body ev">
+      <figure>
+        <img src="../report/figures/fig1_mnli_methods.png" alt="MNLI 고정 백본 결합 방식별 오차율: B0 43.27, F1 45.56, F2 41.62, F3 41.65, F4 39.05, B0+ 39.57">
+        <figcaption><b>그림 2.</b> MNLI 고정 백본, 결합 방식별 평가 오차율 (5개 시드, 막대 = 평균, 수염 = 표준편차, 점 = 시드)</figcaption>
+      </figure>
+      <ul class="facts">
+        <li><b>F2 − B0 = −1.66%p</b><span>5/5 시드에서 McNemar 유의 (가장 큰 p = 1.0×10⁻⁵). H1 지지</span></li>
+        <li><b>mismatched −1.62%p</b><span>학습 때 못 본 장르에서도 5/5 유의. H4′ 지지</span></li>
+        <li class="neg"><b>F1 균등 평균 +2.29%p</b><span>섞기만 하면 오히려 나빠진다. 어느 층에 기댈지 학습해야 한다</span></li>
+        <li class="caveat"><b>F4 39.05% vs B0+ 39.57%</b><span>파라미터 수를 맞춘 MLP와의 차이는 시드 변동 수준</span></li>
+      </ul>
+    </div>
+    <div class="foot"><span>평가셋 19,647문서 (matched 9,815 + mismatched 9,832)</span><span>보고서 §5.1, 표 8</span></div>
+  </div></div>
+  <aside class="notes"><b>(45초)</b> MNLI에서 F2는 B0보다 오차율이 1.66%p 낮았고 다섯 시드 모두 유의했습니다. 처음 보는 장르인 mismatched에서도 같았습니다. 흥미로운 건 층을 균등하게 평균한 F1이 오히려 2.3%p 나빴다는 점입니다. 섞는 것 자체가 아니라 어느 층에 기댈지를 학습하는 게 중요합니다. 가장 좋은 F4도 같은 파라미터의 MLP 대조군과 거의 차이가 없었는데, 이건 한계에서 다시 말씀드리겠습니다.</aside>
+</div>
+
+<!-- ================= 9. H3, H2 ================= -->
+<div class="unit" data-main data-section="결과: H3, H2">
+  <div class="unit-meta"><span class="no"></span><span>결과 H3, H2</span></div>
+  <div class="frame"><div class="slide">
+    <div class="topbar"><div class="strip"></div><span class="sec"></span><span class="pg"></span></div>
+    <div class="claim"><h2>백본을 파인튜닝하면 결합의 이득은 사라지고 학습 데이터가 적으면 오히려 불리해진다</h2></div>
+    <div class="body ev">
+      <figure>
+        <img src="../report/figures/fig2_effects.png" alt="B0 대비 오차율 감소. H3: F4 고정 +4.18, 파인튜닝 -0.12. H2: F2 전체 데이터 +1.46, 소량 데이터 -1.29">
+        <figcaption><b>그림 4.</b> B0 대비 오차율 감소 (%p, 양수 = 결합이 더 좋음). MNLI, 공통 시드 0–2</figcaption>
+      </figure>
+      <ul class="facts">
+        <li><b>H3: +4.18%p → −0.12%p</b><span>F4의 이득이 파인튜닝하면 사라진다. 3/3 시드 유의, 지지</span></li>
+        <li><b>파인튜닝 오차율 43.3% → 11.8%</b><span>결합이 파인튜닝을 대신하지는 못한다. 대신 학습 파라미터 약 2만 개, 수 분 학습</span></li>
+        <li class="neg"><b>H2: +1.46%p → −1.29%p</b><span>클래스당 1,000건이면 결합이 오히려 불리하다. 효과 없음, 방향 반대</span></li>
+        <li class="caveat"><b>소량에서는 가중치가 거의 균등</b><span>F2가 출발점(F1)에서 못 벗어난 것으로 보인다. 부록 A1, 검증은 안 함</span></li>
+      </ul>
+    </div>
+    <div class="foot"><span>H3 효과 차이 4.30%p, 시드 표준편차 0.30%p</span><span>보고서 §5.2, 그림 4–5</span></div>
+  </div></div>
+  <aside class="notes"><b>(40초)</b> 왼쪽은 파인튜닝 효과입니다. 고정일 때 4.2%p였던 F4의 이득이 파인튜닝하면 사라집니다. 파인튜닝만으로 오차율이 43%에서 12%로 떨어지니, 결합은 파인튜닝의 대체재는 아니지만 훨씬 싼 대안입니다. 오른쪽은 소량 데이터인데, 예상과 반대로 결합이 불리했습니다. F2는 균등 가중치에서 출발하는데, 데이터가 적으면 거기서 거의 못 움직여서 F1처럼 동작한 것으로 보입니다.</aside>
+</div>
+
+<!-- ================= 10. IMDB LENGTH ================= -->
+<div class="unit" data-main data-section="결과: H5a, H5b">
+  <div class="unit-meta"><span class="no"></span><span>결과 H5a, H5b</span></div>
+  <div class="frame"><div class="slide">
+    <div class="topbar"><div class="strip"></div><span class="sec"></span><span class="pg"></span></div>
+    <div class="claim"><h2>긴 입력의 추가 이득은 512토큰을 넘는 13%의 문서에 몰려 있어 전체로는 작다</h2></div>
+    <div class="body ev">
+      <figure>
+        <img src="../report/figures/fig3_imdb_length.png" alt="(a) IMDB 입력 설정별 오차율, B0 F1 F2 모두 L128에서 L512로 크게 감소. (b) L512에서 Lfull로 바꿨을 때 길이 구간별 이득, F2는 512 이하 +0.2, 512-1024 +1.4, 1024 초과 +2.1">
+        <figcaption><b>그림 6.</b> (a) IMDB 입력 설정별 오차율 (5개 시드). (b) L512 → Lfull 전환 시 길이 구간별 오차율 감소</figcaption>
+      </figure>
+      <ul class="facts">
+        <li><b>L128 → L512: 약 2.6%p 개선</b><span>세 방식 모두 비슷하다. 입력을 더 본 효과일 뿐 결합과는 관계없다</span></li>
+        <li><b>H5a 효과 없음: +0.34%p</b><span>F2의 L512 → Lfull 이득. 2/5 시드만 유의</span></li>
+        <li><b>H5b 약한 지지: 0.39%p</b><span>F2 이득 − B0 이득. 3/5 시드 유의, 다중 비교 보정은 안 함</span></li>
+        <li><b>긴 문서에서만 커진다</b><span>F2: 512 이하 +0.2, 512–1,024 +1.4, 1,024 초과 +2.1%p</span></li>
+      </ul>
+    </div>
+    <div class="foot"><span>0.39%p 중 0.23%p는 단순 평균(F1)만으로도 나온다</span><span>보고서 §5.3, 표 9–10</span></div>
+  </div></div>
+  <aside class="notes"><b>(40초)</b> IMDB에서 128에서 512토큰으로 늘리면 모든 방식이 약 2.6%p 좋아지지만 이건 결합과 무관합니다. 512에서 전체 길이로 늘린 이득은 전체 평균으로는 0.3%p 수준이라 H5a는 효과 없음입니다. 오른쪽을 보면 이득은 512토큰을 넘는 긴 문서에 몰려 있는데, 그런 문서가 13%뿐이라 평균에서 희석됐습니다. 결합에서 이득이 더 크다는 H5b는 3/5 시드로 겨우 과반이라 약한 지지로 읽어야 합니다.</aside>
+</div>
+
+<!-- ================= 11. LAYER WEIGHTS ================= -->
+<div class="unit" data-main data-section="정성 분석: H4, H5c">
+  <div class="unit-meta"><span class="no"></span><span>정성 분석 H4, H5c</span></div>
+  <div class="frame"><div class="slide">
+    <div class="topbar"><div class="strip"></div><span class="sec"></span><span class="pg"></span></div>
+    <div class="claim"><h2>과제마다 기대는 층이 다르고 입력이 길수록 전역 층 쪽으로 무게가 옮겨 간다</h2></div>
+    <div class="body ev wide-side">
+      <figure>
+        <img src="../report/figures/fig4_layer_weights.png" alt="데이터셋별 F2 층 가중치. MNLI는 11, 15, 22층. SST-2는 임베딩과 10-11층. IMDB Lfull은 임베딩, 1층, 22층" style="max-height:605px; width:auto; max-width:100%;">
+        <figcaption><b>그림 8.</b> F2 층 가중치. 위부터 MNLI, SST-2, IMDB Lfull</figcaption>
+      </figure>
+      <ul class="facts">
+        <li><b>MNLI (추론): 11, 15, 22층</b><span>무게중심 14.8층, 전역 층 비율 21%</span></li>
+        <li><b>SST-2 (감성): 임베딩, 10–11층</b><span>무게중심 10.0층, 전역 층 비율 47%</span></li>
+        <li><b>IMDB 전역 층 비율 40% → 63% → 64%</b><span>L128 → L512 → Lfull. F4에서는 문서 길이와 전역 비율의 순위 상관 0.85</span></li>
+        <li class="caveat"><b>단, 1층과 22층 두 개의 효과일 수 있다</b><span>IMDB에서 무게가 실린 전역 층은 이 둘뿐. 길이와의 관계도 상관만 확인했고 인과는 검증하지 않았다</span></li>
+      </ul>
+    </div>
+    <div class="foot"><span>탐색 가설이라 판정 없이 경향만 보고. 시드 쌍 순위 상관은 모든 셀에서 0.90 이상. 균등 가중치일 때 전역 층 비율은 약 36%</span><span>보고서 §5.5, 그림 8</span></div>
+  </div></div>
+  <aside class="notes"><b>(40초)</b> F2가 학습한 가중치를 보면 과제마다 모양이 확연히 다릅니다. MNLI는 11, 15, 22층, SST-2는 더 낮은 층에 기댑니다. IMDB에서는 입력이 길어질수록 전역 층 비율이 40%에서 64%로 늘었습니다. 다만 IMDB에서 실제로 무게가 실린 전역 층은 1층과 22층뿐이라, 전역 층 전반의 효과라고 일반화하기는 어렵습니다.</aside>
+</div>
+
+<!-- ================= 12. ABLATION ================= -->
+<div class="unit" data-main data-section="Ablation">
+  <div class="unit-meta"><span class="no"></span><span>Ablation 종합</span></div>
+  <div class="frame"><div class="slide">
+    <div class="topbar"><div class="strip"></div><span class="sec"></span><span class="pg"></span></div>
+    <div class="claim"><h2>층 가중치 학습은 일관되게 도움이 됐고 헤드 용량이 결합만큼 중요할 수 있다</h2></div>
+    <div class="body ev">
+      <div>
+        <table class="tbl compact">
+          <thead><tr><th>바꾼 것</th><th>비교</th><th class="n">MNLI</th><th class="n">SST-2</th><th class="n">IMDB Lfull</th></tr></thead>
+          <tbody>
+            <tr><td>층 섞기만 (가중치 없음)</td><td>F1 − B0</td><td class="n worse">+2.29</td><td class="n better">−0.50</td><td class="n better">−0.82</td></tr>
+            <tr class="key"><td>층 가중치 학습</td><td>F2 − F1</td><td class="n better">−3.94</td><td class="n better">−0.76</td><td class="n better">−0.35</td></tr>
+            <tr><td>결합 전체</td><td>F2 − B0</td><td class="n better">−1.66</td><td class="n better">−1.26</td><td class="n better">−1.17</td></tr>
+            <tr><td>문서별 가중치</td><td>F4 − F2</td><td class="n better">−2.57</td><td class="n dim">—</td><td class="n better">−0.46</td></tr>
+            <tr><td>파라미터 수 통제</td><td>F4 − B0+</td><td class="n better">−0.52</td><td class="n dim">—</td><td class="n dim">—</td></tr>
+            <tr class="key"><td>큰 MLP 헤드 vs F2</td><td>B0+ − F2</td><td class="n better">−2.05</td><td class="n dim">—</td><td class="n dim">—</td></tr>
+            <tr><td>전역 층만 사용</td><td>F2전역 − F2</td><td class="n dim">—</td><td class="n dim">—</td><td class="n worse">+0.32</td></tr>
+            <tr><td>지역 층만 사용</td><td>F2지역 − F2</td><td class="n dim">—</td><td class="n dim">—</td><td class="n worse">+1.04</td></tr>
+          </tbody>
+        </table>
+        <p class="note-line">오차율 차이 %p. <b>음수 = 앞 방식이 더 좋음</b>, 주황 = 앞 방식이 더 나쁨. MNLI의 F2 − B0만 판정 대상이고 나머지는 평균 경향</p>
+      </div>
+      <ul class="facts">
+        <li><b>가중치 학습은 세 데이터셋 모두에서 도움</b><span>단순 섞기의 효과는 데이터셋마다 달랐다 (MNLI에서는 해로움)</span></li>
+        <li class="caveat"><b>F4의 이득에는 헤드 크기가 섞여 있다</b><span>F4의 학습 파라미터는 F2의 약 8.6배</span></li>
+        <li class="caveat"><b>"결합 덕분"이라고 단정할 수 없다</b><span>층 결합 없는 큰 MLP(B0+)가 F2보다 2.05%p 낮았다</span></li>
+      </ul>
+    </div>
+    <div class="foot"><span>전역 층만 쓰면 전체와 비슷하고, 지역 층만 쓰면 나빠진다 (부록 A3)</span><span>보고서 §5.4, 표 11</span></div>
+  </div></div>
+  <aside class="notes"><b>(40초)</b> 실험 결과를 구성 요소별로 다시 묶은 표입니다. 음수가 좋은 쪽입니다. 세 데이터셋 모두에서 꾸준히 도움이 된 건 층 가중치 학습이었습니다. 반면 결합 없이 마지막 층에 큰 MLP를 붙인 B0+가 F2보다 2%p 좋았습니다. 그래서 이득이 층을 결합해서인지 헤드가 커져서인지는 이번 실험으로 분리할 수 없었습니다.</aside>
+</div>
+
+<!-- ================= 13. LIMITATIONS ================= -->
+<div class="unit" data-main data-section="한계와 향후">
+  <div class="unit-meta"><span class="no"></span><span>한계와 향후 개선</span></div>
+  <div class="frame"><div class="slide">
+    <div class="topbar"><div class="strip"></div><span class="sec"></span><span class="pg"></span></div>
+    <div class="claim"><h2>가장 큰 한계는 결합 효과와 헤드 용량을 분리하지 못한 것이고 다음 실험은 그 분리가 목표다</h2></div>
+    <div class="body pair">
+      <table class="tbl">
+        <thead><tr><th>한계</th><th>다음 실험</th></tr></thead>
+        <tbody>
+          <tr class="key"><td><b>결합과 헤드 용량을 분리하지 못했다.</b> B0+가 F2보다 좋고, F4와는 시드 변동 수준</td><td>F4 게이트 뒤에 같은 MLP를 붙인 F4+MLP를 B0+와 비교. B0+를 IMDB, SST-2에도 실행</td></tr>
+          <tr><td><b>효과가 작은 가설이 있다.</b> H5a, H5b는 시드 표준편차 수준이고 다중 비교 보정 없음</td><td>시드 수를 늘리고 Holm 보정을 함께 보고</td></tr>
+          <tr><td><b>층 가중치는 독립 기여가 아니다.</b> 지역 층은 앞선 전역 층의 출력을 입력으로 받는다</td><td>특정 층을 빼고 재학습해 기여를 직접 측정</td></tr>
+          <tr><td><b>소량 데이터 결과의 원인을 검증하지 않았다.</b> 튜닝 분할은 전체와 같은 39,270건</td><td>층 가중치 정규화, 데이터 양 1천·1만·10만 단계, 튜닝 분할 비례 축소</td></tr>
+          <tr><td><b>범위가 좁다.</b> 백본 하나, 파인튜닝은 MNLI에서만, SST-2 평가셋 872문서</td><td>ModernBERT-large, BERT-base로 확장. IMDB 파인튜닝 추가</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="foot"><span>재현 트랙: MNLI는 공개 수치와 0.2%p 이내로 재현 (부록 A5)</span><span>보고서 §6</span></div>
+  </div></div>
+  <aside class="notes"><b>(35초)</b> 결합 효과와 헤드 용량을 분리하지 못한 것이 가장 큰 한계입니다. 그래서 다음 실험은 F4 게이트 뒤에 같은 크기의 MLP를 붙여 B0+와 비교하는 것입니다. 그 밖에 효과가 작은 가설의 검정력, 층 가중치 해석의 한계, 소량 데이터 원인 미검증, 좁은 실험 범위가 있습니다.</aside>
+</div>
+
+<!-- ================= 14. CONCLUSION ================= -->
+<div class="unit" data-main data-section="결론">
+  <div class="unit-meta"><span class="no"></span><span>결론</span></div>
+  <div class="frame"><div class="slide">
+    <div class="topbar"><div class="strip"></div><span class="sec"></span><span class="pg"></span></div>
+    <div class="claim"><h2>층 결합은 고정 백본에서 효과가 있지만 조건을 많이 탄다</h2></div>
+    <div class="body">
+      <ol class="takeaways">
+        <li>고정 백본에서 층 결합은 MNLI 오차율을 안정적으로 낮춘다. 처음 보는 장르에서도 유지된다.<span>H1, H4′ 지지</span></li>
+        <li>이득은 층을 섞는 데서가 아니라, 어느 층에 기댈지 학습하는 데서 나온다.<span>F1 vs F2, Ablation</span></li>
+        <li>파인튜닝하면 사라지고, 데이터가 적으면 뒤집힌다. 긴 입력의 추가 이득은 작다.<span>H3 지지, H2 반대, H5a·H5b</span></li>
+        <li>같은 크기의 MLP가 F2를 넘어서므로, 결합 자체의 효과는 아직 분리되지 않았다.<span>B0+ 대조군</span></li>
+      </ol>
+      <p class="thanks">감사합니다. 질문 받겠습니다.</p>
+    </div>
+    <div class="foot"><span>코드, 판정 규칙, 결과 레코드 120개는 제출 zip에 포함</span><span>보고서 §7</span></div>
+  </div></div>
+  <aside class="notes"><b>(25초)</b> 정리하면, 고정 백본에서 층 결합은 효과가 있고 그 핵심은 가중치 학습입니다. 하지만 파인튜닝, 소량 데이터, 입력 길이에 따라 효과가 크게 달라지고 결합 자체의 효과는 헤드 용량과 아직 분리되지 않았습니다. 감사합니다.</aside>
+</div>
+
+<!-- ================= APPENDIX ================= -->
+<div class="part-label">부록: 질의응답 대비 (발표 시간에 포함하지 않음)</div>
+
+<div class="unit" data-appx="A1" data-section="부록 A1">
+  <div class="unit-meta"><span class="no"></span><span>소량 데이터 층 가중치</span></div>
+  <div class="frame"><div class="slide">
+    <div class="topbar"><div class="strip"></div><span class="sec"></span><span class="pg"></span></div>
+    <div class="claim"><h2>소량 데이터에서 F2의 층 가중치는 균등한 출발점 근처에 머물렀다</h2></div>
+    <div class="body ev">
+      <figure>
+        <img src="../report/figures/fig7_mnli_small_weights.png" alt="MNLI F2 층 가중치. 전체 데이터는 11, 15, 22층에 집중, 소량 데이터는 모든 층에 0.02-0.11로 고르게 분포" style="max-height:580px; width:auto; max-width:100%;">
+        <figcaption><b>그림 5.</b> MNLI F2 층 가중치. 위: 전체 데이터 (5시드), 아래: 소량 데이터 (3시드)</figcaption>
+      </figure>
+      <ul class="facts">
+        <li><b>전체: 11, 15, 22층에 집중</b><span>세 층이 가중치 대부분을 차지</span></li>
+        <li><b>소량: 모든 층 0.02–0.11</b><span>균등(1/23 ≈ 0.043)에서 크게 벗어나지 않음</span></li>
+        <li class="caveat"><b>해석이며 검증하지 않음</b><span>F2가 F1처럼 동작했고, MNLI에서 F1은 B0보다 나쁘다는 것과 일관된다</span></li>
+      </ul>
+    </div>
+    <div class="foot"><span>F2의 가중치는 0으로 초기화하므로 학습 시작 시 F1과 같다</span><span>보고서 §5.2</span></div>
+  </div></div>
+  <aside class="notes">H2가 왜 반대로 나왔는지 질문이 오면 이 슬라이드로 답합니다.</aside>
+</div>
+
+<div class="unit" data-appx="A2" data-section="부록 A2">
+  <div class="unit-meta"><span class="no"></span><span>학습 곡선</span></div>
+  <div class="frame"><div class="slide">
+    <div class="topbar"><div class="strip"></div><span class="sec"></span><span class="pg"></span></div>
+    <div class="claim"><h2>고정 백본에서는 F4가 가장 빨리 수렴하고, 파인튜닝은 1–2에폭 뒤부터 과적합된다</h2></div>
+    <div class="body ev">
+      <figure>
+        <img src="../report/figures/fig5_learning_curves.png" alt="튜닝 분할 오차율 학습 곡선. (a) 백본 고정, F4가 가장 낮고 빠름, B0+는 느리게 감소. (b) 파인튜닝, 1-2에폭 이후 오차 상승">
+        <figcaption><b>그림 3.</b> 튜닝 분할 오차율. (a) 백본 고정 MNLI, (b) 파인튜닝 MNLI</figcaption>
+      </figure>
+      <ul class="facts">
+        <li><b>B0+ 최적 에폭 20–29</b><span>가장 느리게 내려간다</span></li>
+        <li><b>F1은 모든 시드에서 B0보다 위</b><span>균등 평균의 한계가 학습 내내 유지</span></li>
+        <li><b>파인튜닝 최적 1–2에폭</b><span>조기 종료가 고른 시점도 1–2에폭</span></li>
+      </ul>
+    </div>
+    <div class="foot"><span>학습 시간은 조기 종료 시점에 좌우되므로 효율 비교가 아닌 기록용</span><span>보고서 §5.1</span></div>
+  </div></div>
+  <aside class="notes">학습 안정성이나 조기 종료에 대한 질문 대비.</aside>
+</div>
+
+<div class="unit" data-appx="A3" data-section="부록 A3">
+  <div class="unit-meta"><span class="no"></span><span>전역/지역 층 ablation</span></div>
+  <div class="frame"><div class="slide">
+    <div class="topbar"><div class="strip"></div><span class="sec"></span><span class="pg"></span></div>
+    <div class="claim"><h2>한 종류의 층만 쓰면, 전역 층은 1층과 22층에, 지역 층은 15층에 몰린다</h2></div>
+    <div class="body ev">
+      <figure>
+        <img src="../report/figures/fig6_ablation_weights.png" alt="IMDB F2를 전역 층만 또는 지역 층만으로 학습했을 때의 층 가중치. 전역만 Lfull은 1층과 22층에 집중, 지역만은 15층이 약 45%" style="max-height:590px; width:auto; max-width:100%;">
+        <figcaption><b>그림 7.</b> IMDB, 전역 층만 / 지역 층만 쓴 F2 (3시드). 위: L512, 아래: Lfull</figcaption>
+      </figure>
+      <ul class="facts">
+        <li><b>전역만, Lfull: 1층 + 22층 ≈ 0.85</b><span>L512에서는 1, 16, 19, 22층에 퍼져 있음</span></li>
+        <li><b>지역만: 15층이 약 45%</b><span>L512 44.7%, Lfull 46.4%. 17층 이상은 거의 0</span></li>
+        <li class="neg"><b>지역만 쓰면 +1.04%p 나빠짐</b><span>전역만은 +0.32%p로 전체 층과 비슷</span></li>
+      </ul>
+    </div>
+    <div class="foot"><span>전역 층 8개, 지역 층 14개로 수가 달라 비교에 이 차이가 섞여 있음</span><span>보고서 §5.4</span></div>
+  </div></div>
+  <aside class="notes">H5c, 전역/지역 층 질문 대비.</aside>
+</div>
+
+<div class="unit" data-appx="A4" data-section="부록 A4">
+  <div class="unit-meta"><span class="no"></span><span>MNLI 전체 결과표</span></div>
+  <div class="frame"><div class="slide">
+    <div class="topbar"><div class="strip"></div><span class="sec"></span><span class="pg"></span></div>
+    <div class="claim"><h2>MNLI 전체 결과 (오차율 %, 평균 ± 시드 표준편차)</h2></div>
+    <div class="body">
+      <table class="tbl compact dense">
+        <thead><tr><th>조건</th><th>방식</th><th class="n">전체</th><th class="n">matched</th><th class="n">mismatched</th><th class="n">학습 파라미터</th><th class="n">학습 시간(초)</th><th class="n">시드</th></tr></thead>
+        <tbody>
+          <tr><td>고정, 전체</td><td>B0</td><td class="n">43.27 ± 0.20</td><td class="n">43.81 ± 0.35</td><td class="n">42.74 ± 0.17</td><td class="n">2,307</td><td class="n">149</td><td class="n">5</td></tr>
+          <tr><td></td><td>F1</td><td class="n">45.56 ± 0.22</td><td class="n">46.08 ± 0.21</td><td class="n">45.04 ± 0.33</td><td class="n">2,307</td><td class="n">95</td><td class="n">5</td></tr>
+          <tr class="key"><td></td><td><b>F2</b></td><td class="n better">41.62 ± 0.28</td><td class="n">42.11 ± 0.20</td><td class="n">41.12 ± 0.39</td><td class="n">2,330</td><td class="n">145</td><td class="n">5</td></tr>
+          <tr><td></td><td>F3</td><td class="n">41.65 ± 0.18</td><td class="n">42.33 ± 0.37</td><td class="n">40.97 ± 0.23</td><td class="n">9,219</td><td class="n">97</td><td class="n">5</td></tr>
+          <tr><td></td><td>F4</td><td class="n">39.05 ± 0.17</td><td class="n">39.72 ± 0.13</td><td class="n">38.37 ± 0.26</td><td class="n">19,994</td><td class="n">198</td><td class="n">5</td></tr>
+          <tr><td></td><td>B0+</td><td class="n">39.57 ± 0.35</td><td class="n">40.18 ± 0.54</td><td class="n">38.96 ± 0.24</td><td class="n">20,075</td><td class="n">314</td><td class="n">5</td></tr>
+          <tr><td>고정, 소량</td><td>B0</td><td class="n">50.60 ± 0.55</td><td class="n">51.01 ± 0.51</td><td class="n">50.20 ± 0.77</td><td class="n">2,307</td><td class="n">1.0</td><td class="n">3</td></tr>
+          <tr><td></td><td>F1</td><td class="n">52.49 ± 0.59</td><td class="n">52.76 ± 0.28</td><td class="n">52.23 ± 0.90</td><td class="n">2,307</td><td class="n">1.6</td><td class="n">3</td></tr>
+          <tr><td></td><td>F2</td><td class="n">51.89 ± 0.55</td><td class="n">52.71 ± 0.72</td><td class="n">51.08 ± 0.73</td><td class="n">2,330</td><td class="n">0.8</td><td class="n">3</td></tr>
+          <tr><td>파인튜닝</td><td>B0</td><td class="n">11.78 ± 0.08</td><td class="n">12.00 ± 0.10</td><td class="n">11.56 ± 0.19</td><td class="n">149,016,579</td><td class="n">2,587</td><td class="n">3</td></tr>
+          <tr><td></td><td>F4</td><td class="n">11.90 ± 0.35</td><td class="n">11.98 ± 0.33</td><td class="n">11.82 ± 0.42</td><td class="n">149,034,266</td><td class="n">2,805</td><td class="n">3</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="foot"><span>평가셋 19,647문서</span><span>보고서 표 8</span></div>
+  </div></div>
+  <aside class="notes">구체적인 수치 질문 대비.</aside>
+</div>
+
+<div class="unit" data-appx="A5" data-section="부록 A5">
+  <div class="unit-meta"><span class="no"></span><span>재현 트랙</span></div>
+  <div class="frame"><div class="slide">
+    <div class="topbar"><div class="strip"></div><span class="sec"></span><span class="pg"></span></div>
+    <div class="claim"><h2>재현 트랙: MNLI는 ModernBERT 논문 수치와 0.2%p 이내로 재현됐다</h2><p>파이프라인 정상 확인용. 조건이 달라 본 실험 표와 판정에는 넣지 않음</p></div>
+    <div class="body">
+      <table class="tbl">
+        <thead><tr><th>데이터</th><th class="n">시드 0 / 1 / 2</th><th class="n">평균 ± 표준편차</th><th class="n">공개 수치</th><th class="n">차이</th></tr></thead>
+        <tbody>
+          <tr><td class="id">MNLI matched</td><td class="n">11.07 / 11.21 / 10.93</td><td class="n">11.07 ± 0.14</td><td class="n">10.9</td><td class="n">+0.17%p</td></tr>
+          <tr><td class="id">MNLI mismatched</td><td class="n">10.86 / 10.77 / 10.94</td><td class="n">10.86 ± 0.09</td><td class="n dim">—</td><td class="n dim">—</td></tr>
+          <tr><td class="id">SST-2</td><td class="n">5.39 / 5.16 / 4.47</td><td class="n">5.01 ± 0.48</td><td class="n">4.0</td><td class="n worse">+1.01%p</td></tr>
+        </tbody>
+      </table>
+      <p class="note-line">오차율 %. SST-2의 1%p는 약 9문서이며, 논문은 하이퍼파라미터를 탐색해 최고값을, 우리는 고정 설정 3회 평균을 보고했다. 격차의 원인은 검증하지 않았다.</p>
+    </div>
+    <div class="foot"><span>논문 분류 헤드와 학습 설정으로 백본 전체 파인튜닝</span><span>보고서 §5.6, 표 12</span></div>
+  </div></div>
+  <aside class="notes">"파이프라인이 맞게 돌아갔는지 어떻게 아느냐"는 질문 대비.</aside>
+</div>
+
+<div class="unit" data-appx="A6" data-section="부록 A6">
+  <div class="unit-meta"><span class="no"></span><span>하이퍼파라미터</span></div>
+  <div class="frame"><div class="slide">
+    <div class="topbar"><div class="strip"></div><span class="sec"></span><span class="pg"></span></div>
+    <div class="claim"><h2>주요 하이퍼파라미터</h2></div>
+    <div class="body">
+      <table class="tbl compact">
+        <thead><tr><th>항목</th><th>백본 고정</th><th>파인튜닝</th><th>재현 트랙</th></tr></thead>
+        <tbody>
+          <tr><td>옵티마이저</td><td>AdamW</td><td>AdamW</td><td>AdamW</td></tr>
+          <tr><td>학습률 후보</td><td>1e-4, 1e-3, 1e-2</td><td>2e-5, 5e-5, 8e-5</td><td>MNLI 5e-5, SST-2 8e-5 (논문 값)</td></tr>
+          <tr><td>가중치 감쇠</td><td>0.01 (편향, F2 층 가중치, F4 게이트는 0)</td><td>0.01 (같은 제외 규칙)</td><td>MNLI 5e-6, SST-2 1e-5</td></tr>
+          <tr><td>에폭</td><td>최대 40</td><td>최대 40</td><td>MNLI 1, SST-2 2</td></tr>
+          <tr><td>조기 종료</td><td>튜닝 오차율 3에폭 연속 개선 없으면 중단</td><td>같음</td><td>없음</td></tr>
+          <tr><td>배치 크기</td><td>32</td><td>32</td><td>32</td></tr>
+          <tr><td>스케줄러</td><td>없음 (고정 학습률)</td><td>없음</td><td>warmup 0.06 + 선형 감소</td></tr>
+          <tr><td>시드</td><td>핵심 비교 0–4, 나머지 0–2</td><td>0–2</td><td>0–2</td></tr>
+        </tbody>
+      </table>
+      <p class="note-line">학습률은 시드 0에서 후보 3개를 모두 학습해 튜닝 분할 오차율로 고르고, 나머지 시드는 같은 값을 썼다.</p>
+    </div>
+    <div class="foot"><span>Python 3.11, PyTorch 2.15.0, transformers 5.23.0, SDPA 어텐션</span><span>보고서 §4.2, 표 6</span></div>
+  </div></div>
+  <aside class="notes">학습 설정 질문 대비.</aside>
+</div>
+
+</main>
+
+<script>
+(() => {
+  const GLOBAL = new Set([1, 4, 7, 10, 13, 16, 19, 22]);
+  const units = [...document.querySelectorAll('.unit')];
+  const mains = units.filter(u => u.hasAttribute('data-main'));
+  const N = mains.length;
+
+  // progress strip: the 22 ModernBERT layers, filled up to this slide's position
+  units.forEach(u => {
+    const idx = mains.indexOf(u);
+    const filled = idx < 0 ? 22 : Math.round(((idx + 1) / N) * 22);
+    const strip = u.querySelector('.strip');
+    for (let l = 1; l <= 22; l++) {
+      const i = document.createElement('i');
+      if (GLOBAL.has(l)) i.className = 'g';
+      if (l <= filled) i.classList.add('on');
+      strip.appendChild(i);
+    }
+    const sec = u.querySelector('.sec');
+    if (sec) sec.textContent = u.dataset.section;
+    const pg = u.querySelector('.pg');
+    const label = idx < 0 ? u.dataset.appx : `${idx + 1} / ${N}`;
+    if (pg) pg.textContent = label;
+    u.querySelector('.unit-meta .no').textContent = idx < 0 ? `부록 ${u.dataset.appx}` : `${idx + 1}번`;
+  });
+
+  // cover hero: real F2 layer weights on MNLI (results/reports/layer_weights_table.csv)
+  const W = [0.000, 0.000, 0.000, 0.001, 0.000, 0.000, 0.000, 0.000, 0.000, 0.000, 0.001, 0.394,
+             0.000, 0.000, 0.057, 0.321, 0.002, 0.004, 0.006, 0.003, 0.002, 0.001, 0.206];
+  const bars = document.getElementById('hero-bars');
+  const ticks = document.getElementById('hero-ticks');
+  const max = Math.max(...W);
+  W.forEach((w, l) => {
+    const b = document.createElement('div');
+    b.className = 'bar' + (l === 0 ? ' e' : GLOBAL.has(l) ? ' g' : '');
+    b.style.height = Math.max(6, (w / max) * 250) + 'px';
+    b.style.setProperty('--i', l);
+    if (w > 0.1) { const em = document.createElement('em'); em.textContent = `${l}층 ${w.toFixed(2)}`; b.appendChild(em); }
+    bars.appendChild(b);
+    const t = document.createElement('span'); t.textContent = l === 0 ? 'emb' : l; ticks.appendChild(t);
+  });
+  requestAnimationFrame(() => bars.classList.add('animate'));
+
+  // background slide: layer stack
+  const stack = document.getElementById('stack');
+  const sticks = document.getElementById('stack-ticks');
+  for (let l = 1; l <= 22; l++) {
+    const d = document.createElement('div'); if (GLOBAL.has(l)) d.className = 'g'; stack.appendChild(d);
+    const t = document.createElement('span'); t.textContent = l; sticks.appendChild(t);
+  }
+
+  // scale each 1600x900 slide to its frame
+  const ro = new ResizeObserver(entries => {
+    for (const e of entries) e.target.style.setProperty('--k', e.contentRect.width / 1600);
+  });
+  document.querySelectorAll('.frame').forEach(f => ro.observe(f));
+
+  // present mode
+  let cur = 0;
+  const body = document.body;
+  const show = i => {
+    cur = Math.max(0, Math.min(units.length - 1, i));
+    units.forEach((u, k) => u.classList.toggle('current', k === cur));
+  };
+  const enter = i => { body.classList.add('present'); show(i); };
+  const exit = () => {
+    body.classList.remove('present');
+    units[cur].scrollIntoView({ block: 'start' });
+  };
+  const nearest = () => {
+    let best = 0, bd = Infinity;
+    units.forEach((u, k) => { const d = Math.abs(u.getBoundingClientRect().top); if (d < bd) { bd = d; best = k; } });
+    return best;
+  };
+  const notesBtn = document.getElementById('btn-notes');
+  const toggleNotes = () => {
+    const on = body.classList.toggle('show-notes');
+    notesBtn.setAttribute('aria-pressed', on);
+  };
+  document.getElementById('btn-present').addEventListener('click', () => enter(nearest()));
+  notesBtn.addEventListener('click', toggleNotes);
+  document.addEventListener('keydown', e => {
+    const p = body.classList.contains('present');
+    if (e.key === 'f' || e.key === 'F') { p ? exit() : enter(nearest()); }
+    else if (e.key === 'n' || e.key === 'N') { toggleNotes(); }
+    else if (p && e.key === 'Escape') { exit(); }
+    else if (p && ['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(e.key)) { e.preventDefault(); show(cur + 1); }
+    else if (p && ['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)) { e.preventDefault(); show(cur - 1); }
+    else if (p && e.key === 'Home') { show(0); }
+    else if (p && e.key === 'End') { show(units.length - 1); }
+  });
+  document.addEventListener('click', e => {
+    if (body.classList.contains('present') && !e.target.closest('button')) show(cur + 1);
+  });
+
+  // ?present=7 opens slide 7 directly (used for screenshot checks)
+  const q = new URLSearchParams(location.search).get('present');
+  if (q) enter(parseInt(q, 10) - 1);
+})();
+</script>
+</body>
+</html>
