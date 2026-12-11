@@ -1,6 +1,6 @@
 # 설치·실행 안내
 
-README에서 옮겨 온 팀 내부 안내입니다. 로컬 설치와 검증, 공용 GPU 서버 사용, 실험 실행 순서, Skills 동기화를 다룹니다.
+상세 설치 및 실험 재현 안내입니다. 로컬 설치와 검증, 공용 GPU 서버 사용, 데이터와 주요 하이퍼파라미터, 실험 실행 순서, CPU 빠른 확인, Skills 동기화를 다룹니다.
 
 ## 1. 설치 및 검증 (로컬 CPU)
 
@@ -70,10 +70,7 @@ python scripts/run_queue.py --experiments imdb_frozen_length imdb_frozen_layer_a
 # 파인튜닝: 파인튜닝할 결합 방식을 MNLI 백본 고정 결과에서 판정 규칙대로 고름 (규칙이 status: locked여야 함)
 python scripts/run_queue.py --experiments mnli_finetune_full --best-fusion-from results/runs
 ```
-본 실험은 GPU 잠금(`results/main_queue.lock`)을 잡으므로 동시에 하나만 실행됩니다(ADR 0009). 실험 하나만 직접 돌리려면 `scripts/run_experiment.py`를 쓰며, 예는 다음과 같습니다.
-```bash
-python scripts/run_experiment.py --dataset mnli --fusion F2 --seed 0
-```
+본 실험은 GPU 잠금(`results/main_queue.lock`)을 잡으므로 동시에 하나만 실행됩니다(ADR 0009). `scripts/run_experiment.py`는 `run_kind=debug` 전용이라 `--run-kind main`을 거부하므로, 본 실험은 항상 위 대기열로 돌립니다. 이 스크립트는 아래 **디버깅 실행**에서 다룹니다.
 
 **3. 논문 재현 트랙** — 본 실험과 분리된 별도 트랙입니다. 결과는 `results/reproduction/`에 저장되고 본 실험 판정·결과표에는 들어가지 않습니다.
 ```bash
@@ -89,11 +86,47 @@ python scripts/make_project_report_figures.py --runs-dir results/runs --output-d
 ```
 그림 스크립트는 이미 있는 그림을 덮어쓰지 않으며, 다시 그리려면 `--overwrite`를 붙입니다.
 
-**디버깅 실행** — 점검용 소규모 실행은 대기열 잠금 없이 `run_kind=debug`로 기록되며 결과표에서 제외됩니다. 예: `python scripts/run_queue.py --debug --experiments mnli_frozen_full --seeds 0 1 --fusion-methods B0 F2 --lr-candidates 1e-3 --epochs 1 --early-stopping-patience 1 --batch-size 32`
+**디버깅 실행** — 점검용 소규모 실행은 대기열 잠금 없이 `run_kind=debug`로 기록되며 결과표에서 제외됩니다. 학습률 후보·에폭·조기 종료·배치 크기를 명령줄에서 바꿀 수 있는 것도 이 경우뿐입니다. 대기열로 여러 건을 돌리는 예:
+```bash
+python scripts/run_queue.py --debug --experiments mnli_frozen_full --seeds 0 1 --fusion-methods B0 F2 --lr-candidates 1e-3 --epochs 1 --early-stopping-patience 1 --batch-size 32
+```
+한 건만 돌릴 때는 `scripts/run_experiment.py`를 씁니다(`--run-kind` 기본값이 `debug`).
 
-## 4. Skills 동기화
+**CPU 빠른 확인 (GPU 불필요)** — 설치(`pip install -e . --no-deps`) 직후, 표본 200건으로 추출부터 학습·기록까지 한 번 돌려 봅니다. 첫 실행은 모델·데이터 내려받기 때문에 추출에 1분 남짓(재실행은 더 빠름), 실험은 몇 초 걸립니다. 결과는 git에 올라가지 않는 `data/cache_debug/`와 `results/debug_runs/`에만 쌓입니다.
+```bash
+python scripts/extract_cache.py --dataset sst2 --limit 200 --dtype float16
+python scripts/run_experiment.py --dataset sst2 --fusion F2 --seed 0 --cache-dir data/cache_debug/sst2_limit200 --output-dir results/debug_runs --lr-candidates 1e-3 --epochs 1 --early-stopping-patience 1 --batch-size 32
+```
+끝에 `eval error ... -> results/debug_runs/...json`이 한 줄 출력되면 정상입니다(표본이 작아 오차율 값 자체는 의미가 없습니다).
 
-프로젝트 스킬 원본은 `.agents/skills/`에 두며, `.claude/skills/`는 `scripts/sync_skills.py`로 동기화합니다. 현재 설치된 프로젝트 스킬은 없고, 필요하면 팀 검토 후 `.agents/skills/`에 추가합니다.
+## 4. 데이터와 주요 하이퍼파라미터
+
+**데이터** — 별도로 내려받을 파일이 없습니다. 첫 실행 때 Hugging Face Hub에서 자동으로 받으며(`extract_cache.py --data-dir`로 저장 위치 지정 가능), 전처리 결과는 3절의 층 벡터 캐시로 저장됩니다.
+
+| 데이터셋 | Hub 경로 | 학습 | 평가 |
+|---|---|---|---|
+| MNLI | `nyu-mll/glue` (`mnli`) | `train` | `validation_matched`, `validation_mismatched` |
+| SST-2 | `nyu-mll/glue` (`sst2`) | `train` | `validation` (GLUE 테스트 정답이 비공개라서) |
+| IMDB | `stanfordnlp/imdb` | `train` | `test` (검증 분할이 없어서) |
+
+- **튜닝 분할**: 학습셋에서 클래스 비율을 유지해 10%를 떼어 학습률 선택에만 씁니다. 평가셋은 선택에 쓰지 않습니다.
+- **입력 길이**: MNLI·SST-2는 자르지 않습니다. IMDB는 L128(앞 32 + 뒤 94토큰), L512(앞 128 + 뒤 382토큰)로 앞뒤를 이어 붙여 길이를 맞추고, Lfull은 상한 4,096토큰 아래에서 자르지 않습니다(관측 최대 3,270).
+- **층 벡터 캐시**: 문서마다 `[23, 768]`(임베딩 1 + 22개 층) float16.
+
+**하이퍼파라미터** — 모든 결합 방식에 같은 값을 적용하며, 원본은 `configs/week1_env.yaml`입니다.
+
+| 항목 | 값 |
+|---|---|
+| 학습률 후보 (백본 고정) | `{1e-4, 1e-3, 1e-2}`, 튜닝 분할에서 선택 |
+| 학습률 후보 (파인튜닝) | `{2e-5, 5e-5, 8e-5}` |
+| 최대 에폭 / 조기 종료 | 40 / patience 3 (튜닝 오차율·손실이 3에폭 연속 개선 없으면 최적 에폭으로 복원) |
+| 배치 크기 | 32 |
+| 옵티마이저 | AdamW, 가중치 감쇠 0.01 (2차원 이상 가중치에만. 편향·층 가중치·게이트는 제외) |
+| 시드 | 핵심 비교 5개(0–4), 나머지·파인튜닝 3개(0–2) |
+
+## 5. Skills 동기화
+
+프로젝트 스킬 원본은 `.agents/skills/`에 두며, `.claude/skills/`는 `scripts/sync_skills.py`로 동기화합니다. 새 스킬은 팀 검토 후 `.agents/skills/`에 추가합니다.
 ```bash
 python scripts/sync_skills.py --check
 ```
