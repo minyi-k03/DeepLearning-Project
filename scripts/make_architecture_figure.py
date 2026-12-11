@@ -53,7 +53,7 @@ def layer_strip(ax, x: float, y: float, w: float, h: float) -> None:
 
 def draw(path: Path) -> None:
     fig, ax = plt.subplots(figsize=(7.6, 4.0))
-    ax.set_xlim(0, 1)
+    ax.set_xlim(-0.01, 1.01)  # margin so the outer box edges are not clipped
     ax.set_ylim(0, 1)
     ax.axis("off")
 
@@ -91,19 +91,20 @@ def draw(path: Path) -> None:
     ax.add_patch(Rectangle((xs[1] + 0.005, y - 0.075), 0.012, 0.022, fc=BLUE, ec="none"))
     ax.text(xs[1] + 0.022, y - 0.064, "global attention (8 layers)", fontsize=6, va="center")
     ax.add_patch(Rectangle((xs[1] + 0.005, y - 0.110), 0.012, 0.022, fc=GREEN, ec="none"))
-    ax.text(xs[1] + 0.022, y - 0.099, "local, 128-token window (14)", fontsize=6, va="center")
+    ax.text(xs[1] + 0.022, y - 0.099, "local, +/-64 tokens = 129-token window (14)",
+            fontsize=6, va="center")
 
     # ---- bottom row: the six heads ----
     cards = [
         ("B0", "baseline", "last layer only", "$z=\\hat h_{22}$"),
         ("F1", "uniform mean", "same weight 1/23", "$z=\\frac{1}{23}\\sum_l \\hat h_l$"),
-        ("F2", "learned weights", "one weight per layer,\nshared by all documents",
+        ("F2", "learned weights", "one weight per layer\n(same for every doc)",
          "$z=\\sum_l \\mathrm{softmax}(w)_l\\,\\hat h_l$"),
         ("F3", "concatenation", "last 4 layers (19-22)", "$z=[\\hat h_{19};\\ldots;\\hat h_{22}]$"),
         ("F4", "per-document", "$a=\\mathrm{softmax}(W\\bar h+b)$",
          "$z=\\sum_l a_l\\,\\hat h_l$"),
         ("B0+", "control, params = F4", "last layer + MLP\n(26 hidden, MNLI)",
-         "$z=\\mathrm{ReLU}(W\\hat h_{22})$"),
+         "$z=\\mathrm{ReLU}(W\\hat h_{22}+b)$"),
     ]
     cw, gap, cy, ch = 0.155, 0.011, 0.06, 0.30
     ax.text(0.005, cy + ch + 0.03, "Fusion heads  ($\\hat h_l$ = layer vector $l$ after per-layer "
@@ -117,7 +118,7 @@ def draw(path: Path) -> None:
         ax.text(cx, cy + ch - 0.025, name, ha="center", va="top", fontsize=8, fontweight="bold")
         ax.text(cx, cy + ch - 0.075, kind, ha="center", va="top", fontsize=6.0, color=GRAY)
         ax.text(cx, cy + ch * 0.42, desc, ha="center", va="center", fontsize=6.2, linespacing=1.3)
-        ax.text(cx, cy + ch * 0.15, formula, ha="center", va="center", fontsize=6.8)
+        ax.text(cx, cy + ch * 0.15, formula, ha="center", va="center", fontsize=6.4)
 
     fig.savefig(path, bbox_inches="tight", dpi=200)
     plt.close(fig)
