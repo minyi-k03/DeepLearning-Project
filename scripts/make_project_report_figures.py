@@ -21,6 +21,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
+import matplotlib  # noqa: E402
+
+matplotlib.use("Agg")  # headless backend; must be set before pyplot is imported
+
 import matplotlib.pyplot as plt  # noqa: E402
 
 from layer_fusion.contracts import (  # noqa: E402

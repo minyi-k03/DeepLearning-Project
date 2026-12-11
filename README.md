@@ -70,6 +70,47 @@ GPU 사용 규칙 (ADR 0009):
 - 다 쓰면 VS Code 창을 닫거나 `docker stop layer-fusion-$USER`로 컨테이너를 멈춥니다.
 - 다른 프로젝트의 컨테이너는 건드리지 않습니다.
 
+## 실험 실행 방법
+GPU 서버 컨테이너(위 절차로 `verify`까지 통과한 상태)에서 아래 순서로 실행합니다. 모든 명령은 저장소 루트에서 실행합니다. 설정값(모델 버전·학습률 후보·에폭 상한·시드 등)은 `configs/week1_env.yaml`, `configs/experiment_matrix.yaml`, `configs/decision_rules.yaml`에서 읽으며, 명령줄에서 덮어쓸 수 있는 값은 디버깅 실행(`--debug` 또는 `--run-kind debug`)에만 허용됩니다. 각 명령의 전체 옵션은 `--help`로 확인합니다.
+
+**1. 층 벡터 캐시 추출 (T-08b)** — 데이터셋·입력 설정마다 한 번, 총 5개. 이미 있는 캐시는 덮어쓰지 않습니다.
+```bash
+python scripts/extract_cache.py --dataset mnli --device cuda
+python scripts/extract_cache.py --dataset sst2 --device cuda
+python scripts/extract_cache.py --dataset imdb --input-setting L128  --device cuda
+python scripts/extract_cache.py --dataset imdb --input-setting L512  --device cuda
+python scripts/extract_cache.py --dataset imdb --input-setting Lfull --device cuda
+```
+결과: `data/cache/<dataset>[_<입력 설정>]/` (`[N, 23, 768]` float16, git 미추적).
+
+**2. 본 실험 대기열** — 실험 행렬의 실험을 한 번에 하나씩 순차 실행합니다. 같은 명령을 다시 실행하면 이미 있는 레코드를 건너뛰고 이어서 진행하며, 첫 실패에서 멈춥니다. 결과 레코드는 `results/runs/`에 쌓입니다. 순서를 미리 보려면 `--dry-run`을 붙입니다.
+```bash
+python scripts/run_queue.py --experiments mnli_frozen_full mnli_frozen_small sst2_frozen_full
+python scripts/run_queue.py --experiments imdb_frozen_length imdb_frozen_layer_ablation imdb_frozen_lfull_f4
+# 파인튜닝: 파인튜닝할 결합 방식을 MNLI 백본 고정 결과에서 판정 규칙대로 고름 (규칙이 status: locked여야 함)
+python scripts/run_queue.py --experiments mnli_finetune_full --best-fusion-from results/runs
+```
+본 실험은 GPU 잠금(`results/main_queue.lock`)을 잡으므로 동시에 하나만 실행됩니다(ADR 0009). 실험 하나만 직접 돌리려면 `scripts/run_experiment.py`를 쓰며, 예는 다음과 같습니다.
+```bash
+python scripts/run_experiment.py --dataset mnli --fusion F2 --seed 0
+```
+
+**3. 논문 재현 트랙** — 본 실험과 분리된 별도 트랙입니다. 결과는 `results/reproduction/`에 저장되고 본 실험 판정·결과표에는 들어가지 않습니다.
+```bash
+python scripts/run_reproduction.py --datasets mnli sst2
+```
+
+**4. 판정과 결과표·그림** — 고정된 판정 규칙으로 가설을 판정하고 결과표를 만듭니다(`run_kind=debug`·재현 트랙 레코드는 제외).
+```bash
+python scripts/judge_and_report.py --runs-dir results/runs --rules configs/decision_rules.yaml --output-dir results/reports
+python scripts/make_architecture_figure.py
+python scripts/make_report_figures.py --runs-dir results/runs --output-dir docs/report/figures
+python scripts/make_project_report_figures.py --runs-dir results/runs --output-dir docs/report/figures
+```
+그림 스크립트는 이미 있는 그림을 덮어쓰지 않으며, 다시 그리려면 `--overwrite`를 붙입니다.
+
+**디버깅 실행** — 점검용 소규모 실행은 대기열 잠금 없이 `run_kind=debug`로 기록되며 결과표에서 제외됩니다. 예: `python scripts/run_queue.py --debug --experiments mnli_frozen_full --seeds 0 1 --fusion-methods B0 F2 --lr-candidates 1e-3 --epochs 1 --early-stopping-patience 1 --batch-size 32`
+
 ## Skills 동기화
 프로젝트 스킬 원본은 `.agents/skills/`에 두며, `.claude/skills/`는 `scripts/sync_skills.py`로 동기화합니다.
 ```bash
