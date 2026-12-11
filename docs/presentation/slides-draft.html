@@ -239,7 +239,7 @@ figcaption b { color: var(--ink); font-weight: 600; }
 <body>
 
 <div class="toolbar" role="toolbar" aria-label="시안 보기 설정">
-  <strong>발표자료 시안 v1 (승인 전, PDF/PPTX 미생성)</strong>
+  <strong>발표자료 시안 v1 (팀 검토 중)</strong>
   <button type="button" id="btn-notes" aria-pressed="false">발표 노트 보기 (N)</button>
   <button type="button" id="btn-present">발표 모드 (F)</button>
   <span class="hint">발표 모드: ← → 이동, Esc 종료</span>
@@ -345,7 +345,7 @@ figcaption b { color: var(--ink); font-weight: 600; }
       <div class="lengths">
         <div><b>L128</b><span>앞 32 + 뒤 94토큰. 지역 층도 입력 대부분을 보는 대조군</span></div>
         <div><b>L512</b><span>앞 128 + 뒤 382토큰 (Sun et al., 2019)</span></div>
-        <div><b>Lfull</b><span>자르지 않음. 최장 2,971토큰, 잘린 문서 0%</span></div>
+        <div><b>Lfull</b><span>자르지 않음. 평가셋 최장 2,971토큰(학습셋 3,270, 상한 4,096), 잘린 문서 0%</span></div>
         <div class="callout"><b>512토큰 초과는 13%뿐</b><span>3,278건. 그래서 길이 효과는 길이 구간별로도 본다</span></div>
       </div>
       <p class="note-line">튜닝 분할은 클래스별 10% 층화 추출이며 학습률 선택과 조기 종료에만 쓴다. 평가셋은 학습과 선택 어디에도 쓰지 않았다.</p>
@@ -368,7 +368,7 @@ figcaption b { color: var(--ink); font-weight: 600; }
       </figure>
       <ul class="facts">
         <li><b>[N, 23, 768]</b><span>임베딩 + 22개 층, 패딩 뺀 토큰 평균, float16 캐시</span></li>
-        <li><b>439.7초</b><span>캐시 5개 추출 총시간. 120회 실행은 이 캐시를 재사용</span></li>
+        <li><b>439.7초</b><span>캐시 5개 추출 총시간. 백본 고정 114회 실행은 이 캐시를 재사용</span></li>
         <li><b>최대 약 2만 개</b><span>고정 조건의 학습 파라미터. 파인튜닝 1억 4,900만 개의 0.01%</span></li>
       </ul>
     </div>
@@ -382,7 +382,7 @@ figcaption b { color: var(--ink); font-weight: 600; }
   <div class="unit-meta"><span class="no"></span><span>실험 설정</span></div>
   <div class="frame"><div class="slide">
     <div class="topbar"><div class="strip"></div><span class="sec"></span><span class="pg"></span></div>
-    <div class="claim"><h2>같은 캐시와 같은 튜닝 예산으로, 본 실험 120회를 한 번에 하나씩 실행했다</h2></div>
+    <div class="claim"><h2>같은 분할과 같은 튜닝 예산으로, 본 실험 120회를 한 번에 하나씩 실행했다</h2></div>
     <div class="body ev wide-side">
       <table class="tbl compact">
         <thead><tr><th>데이터</th><th>조건</th><th>결합 방식</th><th class="n">시드</th><th class="n">실행</th><th>가설</th></tr></thead>
@@ -413,7 +413,7 @@ figcaption b { color: var(--ink); font-weight: 600; }
     </div>
     <div class="foot"><span>재현 트랙 6회와 디버깅 실행은 본 실험 표와 판정에서 제외</span><span>보고서 §4, 표 5–6</span></div>
   </div></div>
-  <aside class="notes"><b>(35초)</b> 결합 방식끼리 공정하게 비교하려고 모든 방식이 같은 캐시, 같은 학습률 후보, 같은 에폭 상한과 조기 종료 규칙을 씁니다. 핵심 비교는 5시드, 나머지는 3시드로 총 120회입니다. "지지"라고 말하려면 차이가 시드 표준편차보다 크고, 문서 단위 짝 검정이 시드 과반에서 유의해야 합니다. 이 규칙은 결과를 보기 전에 고정했습니다.</aside>
+  <aside class="notes"><b>(35초)</b> 결합 방식끼리 공정하게 비교하려고 모든 방식이 같은 분할, 같은 학습률 후보, 같은 에폭 상한과 조기 종료 규칙을 씁니다. 백본을 고정한 조건은 같은 캐시를 쓰고, 파인튜닝은 캐시 없이 돌립니다. 핵심 비교는 5시드, 나머지는 3시드로 총 120회입니다. "지지"라고 말하려면 차이가 시드 표준편차보다 크고, 문서 단위 짝 검정이 시드 과반에서 유의해야 합니다. 이 규칙은 결과를 보기 전에 고정했습니다.</aside>
 </div>
 
 <!-- ================= 7. VERDICT BOARD ================= -->
@@ -605,7 +605,7 @@ figcaption b { color: var(--ink); font-weight: 600; }
       </ol>
       <p class="thanks">감사합니다. 질문 받겠습니다.</p>
     </div>
-    <div class="foot"><span>코드, 판정 규칙, 결과 레코드 120개는 제출 zip에 포함</span><span>보고서 §7</span></div>
+    <div class="foot"><span>코드, 판정 규칙, 집계 표·그림은 제출 zip에 포함. 원본 레코드 120개(약 600MB)는 용량상 별도</span><span>보고서 §7</span></div>
   </div></div>
   <aside class="notes"><b>(25초)</b> 정리하면, 고정 백본에서 층 결합은 효과가 있고 그 핵심은 가중치 학습입니다. 하지만 파인튜닝, 소량 데이터, 입력 길이에 따라 효과가 크게 달라지고 결합 자체의 효과는 헤드 용량과 아직 분리되지 않았습니다. 감사합니다.</aside>
 </div>
