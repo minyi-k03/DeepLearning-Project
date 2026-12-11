@@ -2,7 +2,7 @@
 
 고정된 `ModernBERT-base`의 여러 층 표현(임베딩 벡터 1개 + 22개 층 = 23개 층 벡터)을 어떻게 결합하느냐에 따라 분류 오차율이 어떻게 달라지는지 검증하는 심층학습 기말 프로젝트 저장소입니다.
 
-- 최종 보고서: [`docs/report/final-report.pdf`](docs/report/final-report.pdf) (원본 [`final-report.md`](docs/report/final-report.md))
+- 최종 보고서: [`docs/report/project-report.pdf`](docs/report/project-report.pdf) (원본 [`project-report.md`](docs/report/project-report.md), [`project-report.docx`](docs/report/project-report.docx)) · 판정 보고서: [`docs/report/final-report.pdf`](docs/report/final-report.pdf)
 - 발표 자료: [`docs/presentation/`](docs/presentation/)
 - 요구사항·계약: [`docs/SPEC.md`](docs/SPEC.md) · 용어: [`GLOSSARY.md`](GLOSSARY.md) · 설계 결정: [`docs/adr/`](docs/adr/) · 작업 계획·진행 기록: [`docs/03-plan.md`](docs/03-plan.md)
 
@@ -120,7 +120,7 @@ python scripts/run_queue.py --experiments mnli_frozen_full mnli_frozen_small sst
 # 파인튜닝(H3): MNLI 고정 전체 결과에서 선정 규칙으로 가장 좋은 결합 방식을 골라 실행
 python scripts/run_queue.py --experiments mnli_finetune_full --best-fusion-from results/runs
 ```
-실행 1회 = 학습률 후보별 학습 → 튜닝 분할로 학습률·에폭 선택 → 평가셋 예측입니다. 결과 레코드에는 오차율, 학습 파라미터 수, 학습 시간, 학습 곡선, 층 가중치와 **문서별 예측**(`predictions`)이 들어 있어, 별도 추론 단계 없이 이 예측으로 판정합니다.
+본 실험 대기열은 GPU 잠금(`results/main_queue.lock`)을 잡으므로 동시에 하나만 실행됩니다(ADR 0009). 실행 1회 = 학습률 후보별 학습 → 튜닝 분할로 학습률·에폭 선택 → 평가셋 예측입니다. 결과 레코드에는 오차율, 학습 파라미터 수, 학습 시간, 학습 곡선, 층 가중치와 **문서별 예측**(`predictions`)이 들어 있어, 별도 추론 단계 없이 이 예측으로 판정합니다.
 
 **3) 재현 트랙** — 논문 설정 파인튜닝, 본 실험 표와 분리 (`results/reproduction/`)
 ```bash
@@ -129,14 +129,17 @@ python scripts/run_reproduction.py
 
 **4) 가설 판정·결과표** — `results/reports/`
 ```bash
-python scripts/judge_and_report.py --runs-dir results/runs --output-dir results/reports
+python scripts/judge_and_report.py --runs-dir results/runs --rules configs/decision_rules.yaml --output-dir results/reports
 ```
 
 **5) 보고서 그림·PDF**
 ```bash
+python scripts/make_architecture_figure.py
 python scripts/make_report_figures.py --runs-dir results/runs --output-dir docs/report/figures
-python scripts/build_report_pdf.py --overwrite             # Chrome 또는 Edge 필요
+python scripts/make_project_report_figures.py --runs-dir results/runs --output-dir docs/report/figures
+python scripts/build_report_pdf.py --overwrite             # 판정 보고서 PDF (Chrome 또는 Edge 필요)
 ```
+그림 스크립트는 이미 있는 그림을 덮어쓰지 않으며, 다시 그리려면 `--overwrite`를 붙입니다.
 
 **GPU 없이 동작 확인 (디버깅 실행)** — 작은 표본 캐시로 CPU에서 1분 안에 끝납니다(모델·데이터 첫 다운로드 시간 제외). 기록은 `debug`로 남고 본 실험 표에 섞이지 않습니다.
 ```bash
