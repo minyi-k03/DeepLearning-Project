@@ -9,7 +9,10 @@
 ![GPU](https://img.shields.io/badge/NVIDIA-RTX%205090-76B900?logo=nvidia&logoColor=white)
 [![Verify](https://github.com/minyi-k03/DeepLearning-Project/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/minyi-k03/DeepLearning-Project/actions/workflows/ci.yml)
 
-**사전학습 언어모델의 여러 층을 섞으면 분류가 좋아질까?** 고정된 ModernBERT-base의 층 표현 23개(임베딩 1개 + 22개 층)를 결합하는 방식 6가지를 3개 데이터셋에서 비교한 심층학습 기말 프로젝트입니다. 
+**사전학습 언어모델의 여러 층을 섞으면 분류가 좋아질까?** 고정된 ModernBERT-base의 층 표현 23개(임베딩 1개 + 22개 층)를 결합하는 방식 6가지를 3개 데이터셋에서 비교한 심층학습 기말 프로젝트입니다.
+
+**내 역할 (고용민)** 2인 팀에서 결합 방식 6종 구현 · 판정 규칙 사전 고정 · 가설 판정과 분석 · 최종 보고서를 맡았습니다. → [역할 상세](#역할)
+
 ![전체 파이프라인과 결합 방식](docs/report/figures/fig0_architecture.png)
 
 ## 요약
